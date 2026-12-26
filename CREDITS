@@ -1,0 +1,61 @@
+CREDITS
+=======
+
+Independent Echo Studio 1st gen (octave) tethered techo5 port research.
+Not affiliated with, sponsored by, or endorsed by any of the projects or
+companies listed below.
+
+Upstream projects this work builds on or interoperates with
+-----------------------------------------------------------
+* TECHO5 and techo5-dot — https://github.com/HuskerMinion/techo5 and
+  https://github.com/HuskerMinion/techo5-dot
+  The techo5 daemon (echod), rootfs tooling, build inputs fetcher and base
+  overlay, by HuskerMinion and the TECHO5 contributors. MIT licensed.
+  Tested revisions: techo5 5dda64a0, techo5-dot c57846e. This port adds only
+  octave glue (echod patch, rootfs overlay, rescue initramfs and builders);
+  it does not re-host TECHO5.
+
+* kaeru — https://github.com/R0rt1z2/kaeru
+  LK payload/tooling by KAERU Labs, S.L.: Roger Ortiz (@R0rt1z2), Mateo De la
+  Hoz (@AntiEngineer), Shomy (@shomykohai) and contributors. AGPL-3.0-or-later.
+  Tested revision 7e114d7. The octave board port (addresses, defconfig,
+  board file, 64-bit/initramfs hooks and build shims) is our contribution and
+  is intended for upstream coordination.
+
+* kamakiri — https://github.com/R0rt1z2/kamakiri (branch mt8516-donut)
+  BootROM payload by Roger Ortiz (@R0rt1z2) and contributors, built on amonet
+  by xyz and the k4y0z port. Per-file licenses (GPL-2.0-or-later driver code,
+  MIT HMAC, 0BSD/Unlicense nanoprintf). Used as an external build/runtime
+  dependency and not re-hosted.
+
+* firebreak / gamer-firebreak — https://github.com/Gamer92000/gamer-firebreak
+  (upstream https://github.com/bboe/firebreak)
+  Host-side BootROM/eMMC tooling by Bryce Boe and contributors, BSD-2-Clause.
+  Used as an external dependency (never bundled) for USB/kamakiri access,
+  backup, write and restore scripts.
+
+* Alpine Linux, wpa_supplicant, libnl, OpenSSL, D-Bus and the other packages
+  fetched by TECHO5's fetch-inputs.py/build-wpa-supplicant.sh, and the
+  ESPHome micro wake word models — by their respective authors and
+  contributors, under their respective licenses, fetched locally by the user.
+
+* ESPHome / Home Assistant — the voice-satellite API and discovery flow used
+  by echod; not bundled.
+
+* python-kasa (Kasa/TP-Link HS100 power control), pyserial, libusb,
+  Android platform-tools (fastboot), Go, LLVM/clang/lld, e2fsprogs debugfs,
+  device-tree-compiler (dtc) — external host tools by their respective
+  authors.
+
+* Amazon — Echo Studio 1st gen hardware, Fire OS, stock kernel, preloader, LK,
+  TEE, firmware and the public GPL source drop. No Amazon firmware or source
+  is included in this repository; users supply their own backups and fetch
+  Amazon's public source themselves.
+
+Hardware and firmware facts
+---------------------------
+Hardware documentation in this repository was derived from the Echo Studio
+(octave) device trees, Amazon's public GPL kernel source, and read-only probing
+of the author's own BROM-open unit. No device-unique data (serials, device
+type IDs, Wi-Fi/HA secrets, partition backups or extracted firmware) is
+included.

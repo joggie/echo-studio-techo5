@@ -1,0 +1,758 @@
+diff --git a/echod/internal/hardware/led/led.go b/echod/internal/hardware/led/led.go
+index cadb6992..9aa8c560 100644
+--- a/echod/internal/hardware/led/led.go
++++ b/echod/internal/hardware/led/led.go
+@@ -111,16 +111,19 @@ type Ring struct {
+ 	single    bool
+ 	singleMax [3]int
+ 
+-	// class is a ring of twelve RGB LED class devices, the Echo Dot 5th gen's: classDirs are their
+-	// directories in segment order, classAttr is the RGB attribute ("color" on the stock 5.4 kernel,
+-	// "multi_intensity" on mainline Linux led-class-multicolor), classOrder maps output position to
+-	// R/G/B (0/1/2) from multi_index (e.g. "green red blue" on mainline lp50xx), and classLit says
+-	// each one's brightness (the chip's per-module dimming, which the kernel zeroes whenever its
+-	// trigger is taken off) has been put at full.
+-	classDirs  []string
+-	classAttr  string
+-	classOrder [3]int
+-	classLit   bool
++	// class is a ring of RGB LED class devices, the Echo Dot 5th gen's (12 modules) or the Echo
++	// Studio's (24 modules, two LP5036 chips): classDirs are their directories in physical order,
++	// classPerSeg is how many adjacent modules one logical segment spans (1 on the Dot, 2 on the
++	// Studio), classAttr is the RGB attribute ("color" on the stock 5.4 kernel, "multi_intensity" on
++	// mainline Linux led-class-multicolor), classOrder maps output position to R/G/B (0/1/2) from
++	// multi_index (e.g. "green red blue" on mainline lp50xx), and classLit says each one's
++	// brightness (the chip's per-module dimming, which the kernel zeroes whenever its trigger is
++	// taken off) has been put at full.
++	classDirs   []string
++	classPerSeg int
++	classAttr   string
++	classOrder  [3]int
++	classLit    bool
+ }
+ 
+ func New() *Ring {
+@@ -150,8 +153,11 @@ func findClassRing(dir string) (*Ring, bool) {
+ 	return nil, false
+ }
+ 
+-// newClassRing is the Echo Dot 5th gen's ring, when all twelve of its modules are there.
+-// Supports both the stock 5.4 "color" attribute and mainline Linux multicolor "multi_intensity".
++// newClassRing is a complete LED class ring: the Echo Dot 5th gen's twelve modules or the Echo
++// Studio's twenty-four (two LP5036 chips, ledmod_0..23), whose adjacent modules are paired into the
++// same twelve logical segments. Every module must be present, contiguous from 0, and the count a
++// multiple of Segments. Supports both the stock 5.4 "color" attribute and mainline Linux multicolor
++// "multi_intensity".
+ func newClassRing(prefix string) (*Ring, bool) {
+ 	attr := ""
+ 	for _, candidate := range []string{"color", "multi_intensity"} {
+@@ -163,16 +169,34 @@ func newClassRing(prefix string) (*Ring, bool) {
+ 	if attr == "" {
+ 		return nil, false
+ 	}
+-	r := &Ring{Path: filepath.Dir(prefix), classAttr: attr, classOrder: [3]int{0, 1, 2}}
++	matches, _ := filepath.Glob(prefix + "*")
++	modules := make(map[int]string, len(matches))
++	for _, m := range matches {
++		suffix := strings.TrimPrefix(m, prefix)
++		n, err := strconv.Atoi(suffix)
++		if err != nil || n < 0 {
++			continue
++		}
++		modules[n] = m
++	}
++	if len(modules) < Segments || len(modules)%Segments != 0 {
++		return nil, false
++	}
++	for n := range len(modules) {
++		if _, ok := modules[n]; !ok {
++			return nil, false
++		}
++	}
++	r := &Ring{Path: filepath.Dir(prefix), classAttr: attr, classOrder: [3]int{0, 1, 2}, classPerSeg: len(modules) / Segments}
+ 	if attr == "multi_intensity" {
+-		// All 12 ring modules on the same LED driver share one channel wire order.
++		// All ring modules on the same LED driver share one channel wire order.
+ 		if b, err := os.ReadFile(prefix + "0/multi_index"); err == nil {
+ 			if order, ok := parseMultiIndex(string(b)); ok {
+ 				r.classOrder = order
+ 			}
+ 		}
+ 	}
+-	for n := range Segments {
++	for n := range len(modules) {
+ 		dir := prefix + strconv.Itoa(n)
+ 		if _, err := os.Stat(dir + "/" + attr); err != nil {
+ 			return nil, false
+@@ -237,8 +261,12 @@ func (r *Ring) setClass(vals []byte) error {
+ 	if err := r.lightClass(); err != nil {
+ 		return err
+ 	}
++	per := r.classPerSeg
++	if per < 1 {
++		per = 1
++	}
+ 	for n, dir := range r.classDirs {
+-		at := 3 * n
++		at := 3 * (n / per)
+ 		if r.last != nil && bytes.Equal(vals[at:at+3], r.last[at:at+3]) {
+ 			continue
+ 		}
+diff --git a/echod/internal/hardware/led/ring_class_test.go b/echod/internal/hardware/led/ring_class_test.go
+index f2ca54f3..c0ea05a2 100644
+--- a/echod/internal/hardware/led/ring_class_test.go
++++ b/echod/internal/hardware/led/ring_class_test.go
+@@ -258,3 +258,74 @@ func TestTheDot5MainlineMulticolorRingWritesMultiIntensity(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// The Echo Studio's ring has two LP5036 chips and 24 modules; each logical segment drives its two
++// adjacent modules, and every module is lit and updated, not just the first chip's twelve.
++func TestTheStudioRingPairsAdjacentModules(t *testing.T) {
++	prefix := filepath.Join(t.TempDir(), "lp5036-ledmod_")
++	for n := range 2 * Segments {
++		dir := prefix + strconv.Itoa(n)
++		if err := os.MkdirAll(dir, 0o755); err != nil {
++			t.Fatal(err)
++		}
++		for name, v := range map[string]string{"color": "0 0 0\n", "brightness": "0\n", "max_brightness": "255\n",
++			"trigger": "none [boot-anim]\n"} {
++			if err := os.WriteFile(filepath.Join(dir, name), []byte(v), 0o644); err != nil {
++				t.Fatal(err)
++			}
++		}
++	}
++	r, ok := findClassRing(filepath.Dir(prefix))
++	if !ok {
++		t.Fatal("no 24-module ring found")
++	}
++	if len(r.classDirs) != 2*Segments || r.classPerSeg != 2 {
++		t.Fatalf("classDirs=%d classPerSeg=%d", len(r.classDirs), r.classPerSeg)
++	}
++	frame := make([]byte, Channels)
++	frame[0], frame[1], frame[2] = 10, 20, 30
++	frame[33], frame[34], frame[35] = 1, 2, 3
++	if err := r.SetFrame(frame); err != nil {
++		t.Fatal(err)
++	}
++	for _, n := range []string{"0", "1"} {
++		if got := readAttr(t, prefix+n+"/color"); got != "10 20 30" {
++			t.Errorf("ledmod_%s color %q", n, got)
++		}
++	}
++	for _, n := range []string{"22", "23"} {
++		if got := readAttr(t, prefix+n+"/color"); got != "1 2 3" {
++			t.Errorf("ledmod_%s color %q", n, got)
++		}
++	}
++	if got := readAttr(t, prefix+"23/brightness"); got != "255" {
++		t.Errorf("ledmod_23 brightness %q, not its max_brightness", got)
++	}
++	if err := os.Remove(prefix + "23/color"); err != nil {
++		t.Fatal(err)
++	}
++	frame[18], frame[19], frame[20] = 7, 8, 9 // segment 6 -> modules 12 and 13
++	if err := r.SetFrame(frame); err != nil {
++		t.Fatal(err)
++	}
++	for _, n := range []string{"12", "13"} {
++		if got := readAttr(t, prefix+n+"/color"); got != "7 8 9" {
++			t.Errorf("ledmod_%s color %q after a change", n, got)
++		}
++	}
++	if _, err := os.Stat(prefix + "22/color"); err != nil {
++		t.Errorf("an unchanged module 22 was removed: %v", err)
++	}
++	if err := os.WriteFile(prefix+"23/brightness", []byte("0"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if err := r.SetBootAnimation(false); err != nil {
++		t.Fatal(err)
++	}
++	if got := readAttr(t, prefix+"23/brightness"); got != "255" {
++		t.Errorf("ledmod_23 brightness %q after stopping boot animation", got)
++	}
++	if got := readAttr(t, prefix+"23/trigger"); got != "none" {
++		t.Errorf("ledmod_23 trigger %q", got)
++	}
++}
+diff --git a/echod/internal/hardware/mic/device_dot.go b/echod/internal/hardware/mic/device_dot.go
+index 3011d50a..e0f9fa15 100644
+--- a/echod/internal/hardware/mic/device_dot.go
++++ b/echod/internal/hardware/mic/device_dot.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package mic
+ 
+diff --git a/echod/internal/hardware/mic/device_octave.go b/echod/internal/hardware/mic/device_octave.go
+new file mode 100644
+index 00000000..6f5dfb7c
+--- /dev/null
++++ b/echod/internal/hardware/mic/device_octave.go
+@@ -0,0 +1,203 @@
++//go:build dot && octave
++
++package mic
++
++import (
++	"log/slog"
++
++	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
++	"github.com/HuskerMinion/techo5/echod/internal/lib/echoref"
++)
++
++// The Echo Studio (octave) capture path: the stock MT8516 kernel's amzn-mt-spi-pcm FPGA capture is
++// PCM device 1 (hw:0,1), 9 channels, S24_3LE at 16/48/96 kHz. Channels 0..6 are the seven microphones
++// and channels 7..8 are the card's playback loopback (left/right), measured on the unit in M2:
++// quiet captures have ch7/ch8 bit-exact zero, while a tone on the speaker appears coherently on
++// ch7/ch8 and acoustically on the microphones. The array accepts 7 microphones averaged for wake /
++// AEC, with the same layout as the Dot 2's seven-mic ring.
++const (
++	Channels      = 9
++	CaptureDevice = 1
++
++	// Mics is how many of the nine channels are microphones; ch7 and ch8 are the playback loopback.
++	Mics = 7
++
++	// maxMics is the largest Mics this build has to hold.
++	maxMics = 7
++
++	// RefFirst is the first loopback channel and Refs how many follow it, left then right.
++	RefFirst = 7
++	Refs     = 2
++
++	// CenterMic is the middle microphone in the seven-mic layout.
++	CenterMic = 6
++
++	// CancelOnMix runs the echo canceller on the averaged microphone mix, as on the Dot 2.
++	CancelOnMix = true
++)
++
++// boardReferenceFollows reports whether a silent reference means a silent speaker. On octave the
++// loopback is the card's own digital copy in the same capture frame, so it does.
++func boardReferenceFollows() bool { return !echoref.InUse() }
++
++// adcs is unused on octave (routeInputsOctave writes the ADC5140 controls directly), but gain.go
++// references it on every non-panel build.
++var adcs = []string{"A", "B"}
++
++// MediaService is the init service that holds the capture device on Fire OS.
++const MediaService = "media"
++
++// VendorBeamformer is off: the coefficient sets the daemon reads are the Dot 2's seven-microphone
++// tuning, not the Studio's FPGA/ADC5140 front end.
++const VendorBeamformer = false
++
++const vendorBeamformerSkipped = false
++
++// resetsOnMute is false: the mute latch leaves the ADC5140 path alone.
++func resetsOnMute() bool { return false }
++
++// openDevice opens the FPGA capture, which already carries the microphones and loopback together.
++func openDevice() (capture, error) {
++	c, err := openPlain()
++	if err != nil {
++		return nil, err
++	}
++	return withSoftRef(c), nil
++}
++
++func init() { routeInputsHook = routeInputsOctave }
++
++// routeInputsOctave writes the capture controls that are not the analog gain. The full stock
++// mixer_paths.xml initialisation is also applied by the octave boot script before echod starts; these
++// writes make a capture reopen self-sufficient.
++func routeInputsOctave() {
++	m, err := alsa.OpenMixer(Card)
++	if err != nil {
++		slog.Error("opening the mixer failed", "err", err)
++		return
++	}
++	defer m.Close()
++
++	// Enum first: AIN Mux selects the external ADC path into the AFE and DAIBT Mux routes the
++	// capture back end. These are the capture-relevant controls from the stock mixer_paths.xml
++	// /com/amazon/echo/octave init sequence. The amplifier stays off; the speaker path owns it.
++	if err := m.SetEnum("AIN Mux", "EXT ADC"); err != nil {
++		slog.Warn("octave capture: AIN Mux", "err", err)
++	}
++	if err := m.SetEnum("DAIBT Mux", "MRG"); err != nil {
++		slog.Warn("octave capture: DAIBT Mux", "err", err)
++	}
++	for _, c := range []octaveControl{
++		{"INT ADDA O03_O04 Switch", 1},
++		{"MRG BT O02 Switch", 1},
++		{"PCM0 O02 Switch", 0},
++		{"O03 I05 Switch", 1},
++		{"O04 I06 Switch", 1},
++		{"O03 I07 Switch", 0},
++		{"O04 I08 Switch", 0},
++		{"O05 I05 Switch", 0},
++		{"O06 I06 Switch", 0},
++		{"O05 I07 Switch", 0},
++		{"O06 I08 Switch", 0},
++		{"O11 I02 Switch", 0},
++		{"O09 I03 Switch", 1},
++		{"O10 I04 Switch", 1},
++		{"I2S O03_O04 Switch", 1},
++		{"ADC Reset A", 1},
++		{"ADC Reset B", 1},
++		{"Ch1 Slot Offset A", 3},
++		{"Ch2 Slot Offset A", 2},
++		{"Ch3 Slot Offset A", 1},
++		{"Ch4 Slot Offset A", 0},
++		{"Ch1 Slot Offset B", 4},
++		{"Ch2 Slot Offset B", 7},
++		{"Ch3 Slot Offset B", 5},
++		{"Ch4 Slot Offset B", 6},
++		{"Ch1 Digital Capture Vol A", 201},
++		{"Ch2 Digital Capture Vol A", 201},
++		{"Ch3 Digital Capture Vol A", 201},
++		{"Ch4 Digital Capture Vol A", 201},
++		{"Ch1 Digital Capture Vol B", 201},
++		{"Ch2 Digital Capture Vol B", 0},
++		{"Ch3 Digital Capture Vol B", 201},
++		{"Ch4 Digital Capture Vol B", 201},
++		{"DRE Trigger Level A", 4},
++		{"DRE Max Gain A", 11},
++		{"DRE Trigger Level B", 4},
++		{"DRE Max Gain B", 11},
++		{"Ch1 DRE Enable A", 0},
++		{"Ch2 DRE Enable A", 0},
++		{"Ch3 DRE Enable A", 0},
++		{"Ch4 DRE Enable A", 0},
++		{"Ch1 DRE Enable B", 0},
++		{"Ch2 DRE Enable B", 0},
++		{"Ch3 DRE Enable B", 0},
++		{"Ch4 DRE Enable B", 0},
++		{"Aux_Audio_Enable", 1},
++		{"SPDIF In En", 1},
++	} {
++		if !octaveWrite(m, c.name, c.value) {
++			continue
++		}
++	}
++}
++
++// setBoardGain writes the TLV320ADC5140 analog channel gains (Ch%d Gain A/B, 0..42 dB). The two
++// converters have four channels each; only seven microphones are used, so the unused eighth is
++// harmless. The analog gain is applied ahead of the digital capture volume and FPGA, as on the Dots.
++func setBoardGain(m *alsa.Mixer, db int) bool {
++	if db < 0 {
++		db = 0
++	}
++	if db > 42 {
++		db = 42
++	}
++	for _, conv := range []string{"A", "B"} {
++		for ch := 1; ch <= 4; ch++ {
++			name := "Ch" + itoa(ch) + " Gain " + conv
++			c, err := m.Lookup(name)
++			if err != nil {
++				slog.Warn("octave capture: mixer control not on this unit", "control", name)
++				continue
++			}
++			if err := m.Set(c, uint32(db)); err != nil {
++				slog.Error("setting microphone gain failed", "control", name, "err", err)
++				return true
++			}
++		}
++	}
++	slog.Info("microphone gain", "db", db)
++	return true
++}
++
++type octaveControl struct {
++	name  string
++	value uint32
++}
++
++func octaveWrite(m *alsa.Mixer, name string, v uint32) bool {
++	c, err := m.Lookup(name)
++	if err != nil {
++		slog.Warn("octave capture: mixer control not on this unit", "control", name)
++		return false
++	}
++	if err := m.Set(c, v); err != nil {
++		slog.Error("octave capture: mixer write failed", "control", name, "err", err)
++		return false
++	}
++	return true
++}
++
++func itoa(n int) string {
++	if n == 0 {
++		return "0"
++	}
++	var b [8]byte
++	i := len(b)
++	for n > 0 {
++		i--
++		b[i] = byte('0' + n%10)
++		n /= 10
++	}
++	return string(b[i:])
++}
+diff --git a/echod/internal/hardware/mic/gain.go b/echod/internal/hardware/mic/gain.go
+index 24cae68c..feeddf37 100644
+--- a/echod/internal/hardware/mic/gain.go
++++ b/echod/internal/hardware/mic/gain.go
+@@ -36,6 +36,10 @@ func inputControls(adc string) map[string]uint32 {
+ 	}
+ }
+ 
++// routeInputsHook lets a board whose converter controls are not the Dot 2's ADC_A..D shape do its
++// own routing when the capture opens.
++var routeInputsHook func()
++
+ // Rewire gives the capture device back, which the supervised service reopens a moment later: open()
+ // prepares the stream again and applies the routing and the gain to a converter that is listening.
+ //
+@@ -65,6 +69,10 @@ func Rewire() {
+ // driver already believes in would leave the hardware where the reset put it, muted (a unit stayed
+ // deaf after the button released the latch until this was written the long way, 2026-09-20).
+ func routeInputs() {
++	if routeInputsHook != nil {
++		routeInputsHook()
++		return
++	}
+ 	card, _, _, err := captureDevice()
+ 	if err != nil {
+ 		slog.Error("selecting microphone mixer failed", "err", err)
+diff --git a/echod/internal/hardware/mic/mic.go b/echod/internal/hardware/mic/mic.go
+index 5520a287..122958a7 100644
+--- a/echod/internal/hardware/mic/mic.go
++++ b/echod/internal/hardware/mic/mic.go
+@@ -710,6 +710,11 @@ func Mono(raw []byte) []int16 {
+ func captureDevice() (int, int, alsa.Config, error) {
+ 	cfg := alsa.Config{Channels: Channels, Rate: Rate, Format: alsa.FormatS24_3LE,
+ 		Bits: Bits, PeriodSize: period, Periods: periods}
++	if layout.Octave() {
++		// amzn-mt-spi-pcm requires the FPGA's 513-frame minimum period (period_bytes_min=13851),
++		// 1..10 periods. The Source still consumes 20 ms application frames from this stream.
++		cfg.PeriodSize, cfg.Periods = 513, 2
++	}
+ 	if layout.Board == "cronos" {
+ 		card, device, found, err := alsa.FindPCM("mt8163cronos", "Microphones", true)
+ 		if err != nil {
+diff --git a/echod/internal/hardware/mic/near_levels_dot.go b/echod/internal/hardware/mic/near_levels_dot.go
+index 37e9dfdb..222b28ea 100644
+--- a/echod/internal/hardware/mic/near_levels_dot.go
++++ b/echod/internal/hardware/mic/near_levels_dot.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package mic
+ 
+diff --git a/echod/internal/hardware/mic/near_levels_other.go b/echod/internal/hardware/mic/near_levels_other.go
+index 1e5b14b8..257ee3c1 100644
+--- a/echod/internal/hardware/mic/near_levels_other.go
++++ b/echod/internal/hardware/mic/near_levels_other.go
+@@ -1,4 +1,4 @@
+-//go:build !dot || donut || cannoli
++//go:build !dot || donut || cannoli || octave
+ 
+ package mic
+ 
+diff --git a/echod/internal/hardware/privacy/platform_donut.go b/echod/internal/hardware/privacy/platform_donut.go
+index a15ba592..d371b2e1 100644
+--- a/echod/internal/hardware/privacy/platform_donut.go
++++ b/echod/internal/hardware/privacy/platform_donut.go
+@@ -1,4 +1,4 @@
+-//go:build dot && (donut || cannoli)
++//go:build dot && (donut || cannoli || octave)
+ 
+ package privacy
+ 
+diff --git a/echod/internal/hardware/privacy/platform_dot.go b/echod/internal/hardware/privacy/platform_dot.go
+index e7248186..028971b0 100644
+--- a/echod/internal/hardware/privacy/platform_dot.go
++++ b/echod/internal/hardware/privacy/platform_dot.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package privacy
+ 
+diff --git a/echod/internal/hardware/speaker/format_default.go b/echod/internal/hardware/speaker/format_default.go
+index 781aefa5..34dc2b13 100644
+--- a/echod/internal/hardware/speaker/format_default.go
++++ b/echod/internal/hardware/speaker/format_default.go
+@@ -1,4 +1,4 @@
+-//go:build !panel && !(dot && (donut || cannoli))
++//go:build !panel && !(dot && (donut || cannoli || octave))
+ 
+ package speaker
+ 
+diff --git a/echod/internal/hardware/speaker/paths_dot.go b/echod/internal/hardware/speaker/paths_dot.go
+index a79062a9..e20cd406 100644
+--- a/echod/internal/hardware/speaker/paths_dot.go
++++ b/echod/internal/hardware/speaker/paths_dot.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package speaker
+ 
+diff --git a/echod/internal/hardware/speaker/paths_octave.go b/echod/internal/hardware/speaker/paths_octave.go
+new file mode 100644
+index 00000000..b8782abc
+--- /dev/null
++++ b/echod/internal/hardware/speaker/paths_octave.go
+@@ -0,0 +1,169 @@
++//go:build dot && octave
++
++package speaker
++
++import (
++	"math"
++	"time"
++
++	"github.com/HuskerMinion/techo5/echod/internal/config"
++	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
++)
++
++// Output is one of the Echo Studio's audio outputs. The Studio has no headphone jack, so the
++// headphone and both names map to the same speaker path for shared code.
++type Output string
++
++const (
++	OutputSpeaker   Output = "speaker"
++	OutputHeadphone Output = "headphone"
++	OutputBoth      Output = "both"
++)
++
++// The Echo Studio (octave) plays through the stock mt-snd-card's HDMIO backend to the CS42526 codec.
++// M2 proved PCM device 0 ("HMDI_PLayback") is the physical speaker path; device 6 (DL1) only reaches
++// the dummy I2S backend. The CS42526 takes 48 kHz S16_LE stereo; no sample-rate conversion is needed.
++const (
++	PlaybackDevice = 0
++	hwTrimDB       = 0.0
++)
++
++// Safe hardware output level: CS42526 AOUT volumes are 0.5 dB steps with 255 = 0 dB, so 200 is
++// -27.5 dB. Echod's software volume curve sits on top; this keeps the speaker quiet even at the top
++// step and avoids repeating the M2 full-volume beep.
++const octaveHwVolume = 200
++
++var openSequence = []kctl{
++	{name: "Ext_Speaker_Amp_Mute", value: "On"},
++	{name: "Ext_Speaker_Amp_Switch", value: "Off"},
++	{name: "CS42526 SHUTDOWN", level: 0},
++	{name: "CS42526 Init", level: 1},
++	{name: "CS42526 Volume Control AOUT1", level: octaveHwVolume},
++	{name: "CS42526 Volume Control AOUT2", level: octaveHwVolume},
++	{name: "CS42526 Volume Control AOUT3", level: octaveHwVolume},
++}
++
++var initSequence = []kctl{
++	{name: "Ext_Speaker_Amp_Mute", value: "On"},
++	{name: "Ext_Speaker_Amp_Switch", value: "Off"},
++	{name: "CS42526 SHUTDOWN", level: 0},
++	{name: "CS42526 Init", level: 1},
++	{name: "CS42526 Volume Control AOUT1", level: octaveHwVolume},
++	{name: "CS42526 Volume Control AOUT2", level: octaveHwVolume},
++	{name: "CS42526 Volume Control AOUT3", level: octaveHwVolume},
++}
++
++var octavePath = []kctl{
++	{name: "CS42526 SHUTDOWN", level: 0},
++	{name: "CS42526 Volume Control AOUT1", level: octaveHwVolume},
++	{name: "CS42526 Volume Control AOUT2", level: octaveHwVolume},
++	{name: "CS42526 Volume Control AOUT3", level: octaveHwVolume},
++}
++
++var pathSequence = map[Output][]kctl{
++	OutputSpeaker:   octavePath,
++	OutputHeadphone: octavePath,
++	OutputBoth:      octavePath,
++}
++
++var headphoneOff = []kctl{}
++
++const jackPoll = time.Second
++
++// DetectOutput always returns the speaker: octave has no headphone jack.
++func DetectOutput() Output { return OutputSpeaker }
++
++// VolumeSteps is the number of software volume steps.
++const VolumeSteps = config.VolumeSteps
++
++// octaveCurves use the Dot 3's shape (a quiet bottom, 0 dB at step 30); the CS42526 hardware level
++// leaves a further -27.5 dB of fixed headroom in front of it.
++var octaveCurves = map[Output][VolumeSteps + 1]float64{
++	OutputSpeaker: {
++		-90, -55, -51, -47, -43, -39, -35, -31, -27, -23,
++		-20, -17, -14, -12, -10, -9, -8, -7, -6, -5,
++		-4.5, -4, -3.5, -3, -2.5, -2, -1.5, -1, -0.5, -0.25, 0,
++	},
++	OutputHeadphone: {
++		-90, -55, -51, -47, -43, -39, -35, -31, -27, -23,
++		-20, -17, -14, -12, -10, -9, -8, -7, -6, -5,
++		-4.5, -4, -3.5, -3, -2.5, -2, -1.5, -1, -0.5, -0.25, 0,
++	},
++	OutputBoth: {
++		-90, -55, -51, -47, -43, -39, -35, -31, -27, -23,
++		-20, -17, -14, -12, -10, -9, -8, -7, -6, -5,
++		-4.5, -4, -3.5, -3, -2.5, -2, -1.5, -1, -0.5, -0.25, 0,
++	},
++}
++
++var volumeCurves = octaveCurves
++
++const mute = -90
++
++func gainForStep(out Output, step int) float32 {
++	curve, ok := volumeCurves[out]
++	if !ok {
++		curve = volumeCurves[OutputSpeaker]
++	}
++	step = max(0, min(step, VolumeSteps))
++	db := curve[step]
++	if db <= mute {
++		return 0
++	}
++	return float32(math.Pow(10, db/20))
++}
++
++const (
++	period  = 1024
++	periods = 6
++)
++
++const DRAMHold = ""
++const startFull = false
++const softRef = true
++
++var speakerFormat = cardFormat{rate: Rate, bits: Bits, open: openSequence}
++
++func formatFor(Output) cardFormat { return speakerFormat }
++
++const MediaService = "media"
++
++// AmpSwitch and MuteSwitch gate the CS42526 external amplifier and keep it muted whenever the
++// daemon is idle. The kernel's machine driver calls these BOOL controls.
++const AmpSwitch = "Ext_Speaker_Amp_Switch"
++const MuteSwitch = "Ext_Speaker_Amp_Mute"
++
++// idleGate puts the external amplifier to sleep once nothing has wanted the speaker for
++// ampIdleAfter: mute the line-out first (Ext_Speaker_Amp_Mute On), then switch the amp off
++// (Ext_Speaker_Amp_Switch Off); waking switches the amp on and releases the mute after the settle.
++// This keeps the Studio quiet between responses instead of leaving the amplifier awake on silence.
++var idleGate = &ampGate{
++	control: "Ext_Speaker_Amp_Switch",
++	on:      "On",
++	off:     "Off",
++	mute:    "Ext_Speaker_Amp_Mute",
++	muted:   "On",
++	unmuted: "Off",
++}
++
++const mayHaveTAS5805M = false
++const OutputBoost = 1.0
++
++// DriverTuning is off for the first port: the Studio's vendor DSP chain is not adopted yet, so
++// playback is flat (and safe) until measured.
++const DriverTuning = false
++
++var tuningSet *asp.Set
++
++var firstCurves = map[string][VolumeSteps + 1]float64{}
++var builtinMusicRows = map[string][VolumeSteps + 1]int{}
++
++const HasJack = false
++const HasBoth = false
++
++func ownVolumeTable() bool { return false }
++
++const gainOnPath = false
++
++func withSpeakerGain(seq []kctl, _ Output, _ int) []kctl { return seq }
++func speakerGainControls(int) []kctl                     { return nil }
+diff --git a/echod/internal/hardware/speaker/paths_radar_dot.go b/echod/internal/hardware/speaker/paths_radar_dot.go
+index 4b901994..664d78a1 100644
+--- a/echod/internal/hardware/speaker/paths_radar_dot.go
++++ b/echod/internal/hardware/speaker/paths_radar_dot.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package speaker
+ 
+diff --git a/echod/internal/layout/device_dot.go b/echod/internal/layout/device_dot.go
+index 404c9f40..8ff2ce2b 100644
+--- a/echod/internal/layout/device_dot.go
++++ b/echod/internal/layout/device_dot.go
+@@ -76,6 +76,7 @@ const (
+ 	boardRadar   = "radar"
+ 	boardDonut   = "donut"
+ 	boardCupcake = "cupcake"
++	boardOctave  = "octave"
+ 
+ 	// deviceTypePath is the factory's product id, which Amazon's kernel serves from idme on Fire OS and
+ 	// on the Linux image alike. It can end in a NUL.
+@@ -98,6 +99,10 @@ func Donut() bool { return Board == boardDonut || Board == boardCupcake }
+ // one LED in place of the ring and no volume keys.
+ func Cupcake() bool { return Board == boardCupcake }
+ 
++// Octave is whether this is the Echo Studio (1st gen): MT8516 with Amazon's 4.4 kernel, a
++// seven-microphone FPGA capture path and an LP5036 ring.
++func Octave() bool { return Board == boardOctave }
++
+ func boardInfo(board string) (string, string, string) {
+ 	switch board {
+ 	case boardRadar:
+@@ -106,6 +111,8 @@ func boardInfo(board string) (string, string, string) {
+ 		return boardDonut, "Echo Dot 3 (donut)", "Echo Dot"
+ 	case boardCupcake:
+ 		return boardCupcake, "Echo Input (cupcake)", "Echo Input"
++	case boardOctave:
++		return boardOctave, "Echo Studio (octave)", "Echo Studio"
+ 	}
+ 	return boardBiscuit, "Echo Dot 2 (biscuit)", "Echo Dot"
+ }
+@@ -114,6 +121,11 @@ func boardInfo(board string) (string, string, string) {
+ // says nothing we know. A board neither names is run as a Dot, which is what this build was before it
+ // knew another, and BoardDoubt says so for boot.Run to log.
+ func detectBoard() string {
++	// The stock device tree's compatible list names octave (amzn,octave-*), so no
++	// Amazon-assigned device type id is needed to recognise the board.
++	if b, err := os.ReadFile("/proc/device-tree/compatible"); err == nil && strings.Contains(string(b), "amzn,octave") {
++		return boardOctave
++	}
+ 	// Amazon's kernels have /proc/idme; Linux 6.1 (the Echo 2nd gen's, from LibreEcho) has the same fields
+ 	// only in the device tree the bootloader hands it, which readIDME reads too.
+ 	typeID, err := readIDME("device_type_id", os.ReadFile)
+@@ -167,6 +179,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
+ 		return boardDonut, true
+ 	case boardCupcake:
+ 		return boardCupcake, true
++	case boardOctave:
++		return boardOctave, true
+ 	}
+ 	return boardBiscuit, false
+ }
+diff --git a/echod/internal/lib/alsa/mixer.go b/echod/internal/lib/alsa/mixer.go
+index 1e79278f..b1d2e7ed 100644
+--- a/echod/internal/lib/alsa/mixer.go
++++ b/echod/internal/lib/alsa/mixer.go
+@@ -322,6 +322,15 @@ func (m *Mixer) SetEnum(name, item string) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	if c.Type == TypeBoolean {
++		switch strings.ToLower(strings.TrimSpace(item)) {
++		case "on", "1", "true":
++			return m.Set(c, 1)
++		case "off", "0", "false":
++			return m.Set(c, 0)
++		}
++		return fmt.Errorf("alsa: %q is boolean, not an enum", name)
++	}
+ 	if c.Type != TypeEnumerated {
+ 		return fmt.Errorf("alsa: %q is not an enumerated control", name)
+ 	}

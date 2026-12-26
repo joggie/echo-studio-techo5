@@ -1,0 +1,7 @@
+TECHO5 on Echo Studio (octave) - persistent rootfs (store on userdata)
+=====================================================
+Rootfs: slot on /data/techo5-store/techo5 (userdata); slot A = stock Fire OS
+WiFi:   joined from the unit's saved network (kept privately on userdata)
+HA:     ESPHome native API on TCP 6053; persistent key in /data/misc/echolocal/psk
+Logs:   /data/techo5-linux/echod.log, /data/techo5-linux/first-boot.log, dmesg
+Shell:  /bin/busybox.static sh; echod tools (mic, mixer, wake, led, buttons, ...)

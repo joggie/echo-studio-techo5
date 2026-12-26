@@ -1,0 +1,5 @@
+#!/bin/sh
+# clang wrapper used as CROSS_COMPILE=<path>/arm-clang- for kaeru's Makefile.
+# inttypes.h lives next to this script; override CLANG_INCLUDE if needed.
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec clang --target=armv7a-none-eabi -mfloat-abi=soft -ffreestanding -I"${CLANG_INCLUDE:-$DIR}" "$@"

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec clang --target=armv7a-none-eabi -mfloat-abi=soft -c "$@"

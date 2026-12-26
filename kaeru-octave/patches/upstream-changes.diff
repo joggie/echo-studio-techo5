@@ -1,0 +1,93 @@
+diff --git a/arch/arm/Makefile b/arch/arm/Makefile
+index 2c32ac8..c97c489 100644
+--- a/arch/arm/Makefile
++++ b/arch/arm/Makefile
+@@ -1,2 +1,2 @@
+ obj-y += $(ARCH)/cache-ops.o
+-lib-y += $(ARCH)/memset.o $(ARCH)/memcpy.o $(ARCH)/memchr.o
+\ No newline at end of file
++lib-y += $(ARCH)/memset.o $(ARCH)/memcpy.o $(ARCH)/memchr.o $(ARCH)/aeabi_compat.o
+diff --git a/board/amazon/Kconfig b/board/amazon/Kconfig
+index cc8dd65..2bf13a5 100644
+--- a/board/amazon/Kconfig
++++ b/board/amazon/Kconfig
+@@ -199,3 +199,10 @@ config AMAZON_FORD
+     default n
+     help
+       Say Y if you want to include support for Fire (2015)
++
++config AMAZON_OCTAVE
++    bool "Support Echo Studio (1st Generation)"
++    select AMAZON_MT8516_COMMON
++    default n
++    help
++      Say Y if you want to include support for Echo Studio (1st Generation)
+diff --git a/board/amazon/Makefile b/board/amazon/Makefile
+index 8b44216..7f71e24 100644
+--- a/board/amazon/Makefile
++++ b/board/amazon/Makefile
+@@ -14,3 +14,4 @@ lib-$(CONFIG_AMAZON_ROOK) += amazon/board-rook.o
+ lib-$(CONFIG_AMAZON_SUNSTONE) += amazon/board-sunstone.o
+ lib-$(CONFIG_AMAZON_AUSTIN) += amazon/board-austin.o
+ lib-$(CONFIG_AMAZON_FORD) += amazon/board-ford.o
++lib-$(CONFIG_AMAZON_OCTAVE) += amazon/board-octave.o
+diff --git a/board/amazon/board-mt8516-common.c b/board/amazon/board-mt8516-common.c
+index dd2aaaa..58101a7 100644
+--- a/board/amazon/board-mt8516-common.c
++++ b/board/amazon/board-mt8516-common.c
+@@ -502,6 +502,7 @@ static const char *get_boot_part_hook(int slot) {
+     return get_boot_part(slot);
+ }
+ 
++#if defined(BOOTIMG_CMDLINE_PRINT_CALL_ADDR) && defined(KERNEL_64BIT_FLAG_ADDR)
+ static void bootimg_cmdline_hook(const char *fmt, const char *tag,
+                                  const char *cmdline) {
+     printf(fmt, tag, cmdline);
+@@ -515,6 +516,7 @@ static void bootimg_cmdline_hook(const char *fmt, const char *tag,
+         WRITE32(KERNEL_64BIT_FLAG_ADDR, 0);
+     }
+ }
++#endif
+ 
+ void board_early_init(void) {
+     printf("Entering early init for %s\n", BOARD_NAME);
+@@ -535,6 +537,12 @@ void board_early_init(void) {
+     // Do not forcefully set dm-verity mode on cmdline.
+     FORCE_RETURN(VERITY_CMDLINE_FUNC_ADDR, 0);
+ 
++#ifdef SKIP_INITRAMFS_BRANCH_ADDR
++    // Do not append "skip_initramfs" on normal boot, so a custom boot image's
++    // initramfs is unpacked instead of mounting the system partition directly.
++    NOP(SKIP_INITRAMFS_BRANCH_ADDR, 2);
++#endif
++
+     // Disable built-in fastboot command(s)
+     NOP(FB_FLASH_CMD_REGISTER_CALLER, 2);      // fastboot flash
+     NOP(FB_ERASE_CMD_REGISTER_CALLER, 2);      // fastboot erase
+@@ -556,11 +564,13 @@ void board_early_init(void) {
+     // partition instead of dealing with SAR shenanigans.
+     PATCH_CALL(GET_BOOT_PART_FUNC_CALLER_ADDR, &get_boot_part_hook, TARGET_THUMB);
+ 
++#if defined(BOOTIMG_CMDLINE_PRINT_CALL_ADDR) && defined(KERNEL_64BIT_FLAG_ADDR)
+     // Stock LK always boots a 32-bit kernel. Hook the spot where it reads the
+     // boot image command line so we can honor a 'bootopt=64...' request and
+     // force the 64-bit kernel flag before the kernel is prepared.
+     PATCH_CALL(BOOTIMG_CMDLINE_PRINT_CALL_ADDR, &bootimg_cmdline_hook,
+                TARGET_THUMB);
++#endif
+ 
+     // Override LK's default boot mode handling.
+     PATCH_CALL(LK_BOOT_MODE_SELECT_CALL_ADDR, &real_boot_mode_select,
+diff --git a/board/amazon/include/mt8516-common.h b/board/amazon/include/mt8516-common.h
+index 5c49450..a0d8e99 100644
+--- a/board/amazon/include/mt8516-common.h
++++ b/board/amazon/include/mt8516-common.h
+@@ -13,6 +13,8 @@
+ #include "mt8516-donut.h"
+ #elif defined(CONFIG_AMAZON_SAPPHIRE)
+ #include "mt8516-sapphire.h"
++#elif defined(CONFIG_AMAZON_OCTAVE)
++#include "mt8516-octave.h"
+ #else
+ #error "Invalid device selection"
+ #endif

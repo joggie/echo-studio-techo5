@@ -1,0 +1,7 @@
+# Busybox init in the persistent octave rootfs slot.
+::sysinit:/etc/techo5/boot.sh
+::respawn:/usr/local/sbin/techo5-run
+::respawn:/usr/local/sbin/techo5-console
+::respawn:/usr/local/sbin/techo5-logs
+::ctrlaltdel:/bin/busybox.static reboot
+::shutdown:/etc/techo5/shutdown.sh

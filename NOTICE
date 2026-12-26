@@ -1,0 +1,91 @@
+NOTICE
+======
+
+This repository is an independent research project. It is not affiliated with,
+sponsored by, or endorsed by Amazon, firebreak, kamakiri, kaeru, or TECHO5.
+
+It ships NO Amazon firmware, OTA, device backup, partition image, DTB/DTS,
+bootloader/preloader/LK/TEE binary, key material, or Amazon source code. Any
+Amazon or device-derived bytes are produced locally by the user from their own
+verified device backup and from Amazon's public GPL source drop where needed.
+
+Component licenses and attribution
+----------------------------------
+
+1. Original octave port glue, tools, extractors and documentation
+   Files: README.md, docs/, tools/ (except where noted), extract/,
+   build/build_octave_boot.py, build/rescue-init.sh, build/rootfs/,
+   build/echod-octave.patch
+   License: MIT (top-level LICENSE), Copyright (c) 2026 Echo Studio (octave)
+   port contributors.
+
+   build/rootfs/ and build/echod-octave.patch are derived from TECHO5 and
+   techo5-dot:
+
+     MIT License
+     Copyright (c) 2026 TECHO5 contributors
+
+     Permission is hereby granted, free of charge, to any person obtaining a
+     copy of this software and associated documentation files (the "Software"),
+     to deal in the Software without restriction, including without limitation
+     the rights to use, copy, modify, merge, publish, distribute, sublicense,
+     and/or sell copies of the Software, and to permit persons to whom the
+     Software is furnished to do so, subject to the following conditions:
+
+     The above copyright notice and this permission notice shall be included
+     in all copies or substantial portions of the Software.
+
+     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+     IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+     FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+     THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+     OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+     ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+     OTHER DEALINGS IN THE SOFTWARE.
+
+2. kaeru-octave/
+   Port files for R0rt1z2/kaeru (https://github.com/R0rt1z2/kaeru),
+   tested at commit 7e114d76bab9e36dbbceb34071b2b0b3dcd5c85c.
+   Upstream copyright (c) 2023-2026 KAERU Labs, S.L.; developed by Roger Ortiz
+   (@R0rt1z2), Mateo De la Hoz (@AntiEngineer) and Shomy (@shomykohai), and
+   contributors. Upstream kaeru is licensed under AGPL-3.0-or-later; our port
+   modifications are provided under the same license. Full license text:
+   kaeru-octave/LICENSE. Upstream build-machinery files acknowledge Linux
+   (GPL-2.0), nanoprintf (Unlicense/0BSD) and libsej (GPL-3.0) as described in
+   upstream kaeru's README.
+
+3. stage3/
+   Tethered chainloader payload built against R0rt1z2/kamakiri branch
+   mt8516-donut (https://github.com/R0rt1z2/kamakiri). Upstream kamakiri has no
+   repository-wide LICENSE file; its files carry per-file notices: GPL-2.0-
+   or-later for the MediaTek driver code, MIT for crypto/hmac-sha256, and
+   0BSD/Unlicense for nanoprintf. kamakiri builds on amonet by xyz and ports by
+   k4y0z and Roger Ortiz. Our stage3 source is provided under GPL-2.0-or-later
+   to match the GPL-2.0-or-later components it compiles and links against; full
+   text in stage3/LICENSE. The kamakiri checkout itself is not included here.
+
+4. External tools and inputs NOT redistributed here
+   * firebreak / gamer-firebreak (https://github.com/Gamer92000/gamer-firebreak,
+     https://github.com/bboe/firebreak): BSD-2-Clause, Copyright (c) 2026
+     Bryce Boe. Used as an external host dependency; install from upstream.
+   * TECHO5 and techo5-dot (https://github.com/HuskerMinion/techo5,
+     https://github.com/HuskerMinion/techo5-dot): MIT, Copyright (c) 2026
+     TECHO5 contributors. Clone and build from upstream; no trees or prebuilt
+     images are bundled.
+   * kamakiri and kaeru upstream: see items 2 and 3; clone from upstream.
+   * Alpine Linux minirootfs and APK packages, wpa_supplicant, OpenSSL, libnl,
+     D-Bus and other packages fetched by TECHO5's fetch-inputs.py and
+     build-wpa-supplicant.sh: their respective licenses; fetched by the user.
+   * Wake-word models fetched by TECHO5's fetch-inputs.py (ESPHome micro wake
+     word models and others): their respective licenses; fetched by the user.
+   * python-kasa/Kasa, pyserial, libusb, Android platform-tools, Go, clang/LLVM,
+     debugfs/e2fsprogs, dtc: external host tools under their own licenses.
+   * Amazon Echo Studio hardware, Fire OS, stock kernel, preloader, LK, TEE,
+     firmware and Amazon GPL source drop: Amazon's property/terms; user obtains
+     and uses their own backups and public GPL source.
+
+No warranty
+-----------
+Everything here is provided "as is", without warranty of any kind. Flashing or
+modifying a bootloader/boot image can brick your device and lose data. You are
+responsible for your own device and backups. See README.md and docs/.
