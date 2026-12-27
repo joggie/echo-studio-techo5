@@ -3,24 +3,37 @@
 > **Independent research project. Not affiliated with, sponsored by, or
 > endorsed by Amazon, firebreak, kamakiri, kaeru, or TECHO5.**
 >
-> **Tethered only. It does not self-boot.** Every power-on needs the host
-> chainloader and the physical Action-button power-on gesture (or a dongle).
+> **Tethered by default, with an optional experimental untethered route.**
+> Every power-on of this handbook's default port needs the host chainloader
+> and the physical Action-button gesture (or a dongle). There is also an
+> optional experimental untethered route in `docs/untethered.md`. It needs a
+> genuine **pre-2023 octave preloader with `check_part_overlapped` intact**
+> that you supply yourself; the repository does not host one.
 >
 > **BROM-open early manufacture units only.** Tested on an early-production
 > Echo Studio 1st gen (`octave`, MT8516/MT8167B) with a reachable BootROM
 > (`0e8d:0003`).
 >
-> **Brick risk.** Making a verified full backup is mandatory before any write.
-> This handbook only writes slot B/scratch partitions (`misc expdb swdl
-> boot_b lk_b`) and the store on `userdata`; slot A (`lk_a`, `boot_a`,
-> `system_a`), `boot0`/`boot1`/preloader, `tee*`, `persist`, `kb`/`dkb` and
-> `cache` are never written. No warranty.
+> **Brick risk.** Make and verify a full backup before any write. The default
+> tethered steps in this handbook only write slot B/scratch partitions
+> (`misc expdb swdl boot_b lk_b`) and the store on `userdata`. They never
+> write slot A (`lk_a`, `boot_a`, `system_a`), `boot0`/`boot1`/preloader,
+> `tee*`, `persist`, `kb`/`dkb` or `cache`. The optional untethered extension
+> also writes `boot0`, `tee1`, `expdb` and `lk_b`, using your own donor
+> preloader/TEE and locally built images. Follow `docs/untethered.md` and
+> never write RPMB. No warranty.
+>
+> **Anti-rollback/RPMB is a one-way door.** RPMB version counters only go up;
+> a bad RPMB write can permanently brick the unit. Never write RPMB. See
+> `docs/untethered.md` §2 before considering the untethered route.
 >
 > **No Amazon firmware is shipped here.** You supply your own backup and
 > locally extracted inputs; third-party projects are cloned from upstream.
 
 This walkthrough takes a stock unit to tethered techo5 with a persistent
 rootfs store on userdata, then verifies the result and links the revert path.
+The optional untethered extension is summarized in §13 and fully documented
+in `docs/untethered.md`.
 
 ---
 
@@ -38,9 +51,13 @@ Proceed only if all of these are true:
   techo5 to reuse (credentials stay on the device; nothing is committed).
 * You can stop immediately if anything looks wrong. If a write fails or is
   interrupted, do not panic; power-cycle and re-verify from your backup.
-* You understand the device will not self-boot into techo5; you will need the
-  tethered host chain on every power-on until a validated untethered mechanism
-  exists (none is shipped; see `docs/untethered-status.md`).
+* You understand that by default the device will not boot into techo5 on its
+  own, so you need the tethered host chain at every power-on. There is an
+  optional experimental untethered route (`docs/untethered.md`), but it needs
+  your own genuine pre-2023 octave preloader with `check_part_overlapped`
+  intact (not hosted in this repository). It has been validated on one unit
+  only, and the anti-rollback/RPMB rules must be followed. See
+  `docs/untethered-status.md`.
 * You understand this has not been reproduced clean by anyone else. It was
   developed live on one unit and written up afterward, so expect to debug,
   check each step against your own unit, and lean on your verified backup (see
@@ -483,10 +500,10 @@ ip -4 addr show wlan0
 
 ## 12. Every power-on, and returning to stock
 
-* **Every techo5 power-on**: run the tethered start with
-  `--boot-techo5`, `--boot0 "$BACKUP/boot0.bin"`, `--stage3
+* **Every techo5 power-on (default tethered path)**: run the tethered start
+  with `--boot-techo5`, `--boot0 "$BACKUP/boot0.bin"`, `--stage3
   "$BUILD/stage3.bin"`, `--kit "$KIT"`, and your chosen power-cycle method.
-  The device does not self-boot into techo5 without the host/dongle.
+  The default device does not self-boot into techo5 without the host/dongle.
 * **Do not expect stock boot to work while `lk_b` is kaeru**: the stock
   preloader on flash rejects the unsigned LK; stock Fire OS remains safe in
   slot A and is reached by reverting slot-B/scratch partitions.
@@ -495,8 +512,43 @@ ip -4 addr show wlan0
   `misc expdb swdl boot_b lk_b` from your backup via BootROM with readback
   verification, then prove stock boot without tethering.
 * **Troubleshooting**: `docs/troubleshooting.md`. **Hardware/boot details**:
-  `docs/hardware-octave.md`, `docs/boot-chain.md`. **Untethered status**:
-  `docs/untethered-status.md`.
+  `docs/hardware-octave.md`, `docs/boot-chain.md`. **Untethered route**:
+  `docs/untethered.md`, `docs/untethered-status.md`.
 
 Keep `$BACKUP` and its second offline copy intact. Never commit `$WORK`,
 `$BACKUP`, `$HW`, `$DTB_OUT`, `$BUILD` or logs to the repository.
+
+---
+
+## 13. Optional experimental untethered route
+
+The steps above produce the default tethered setup. This optional extension
+cold-boots from power-on to the same slot-B techo5 with no host or dongle, but
+**only if you supply your own genuine pre-2023 octave preloader with the old
+`check_part_overlapped` primitive intact and a matching old TEE image**. The
+repository does not host a pre-2023 preloader, donor TEE, stock LK/TEE or any
+crafted image. The stock 2023 preloader shipped on tested units has the
+overlap guard patched and does not work for this route.
+
+The full method, builders, anti-rollback rules and restore steps are in
+`docs/untethered.md`, with builders under `untethered/`.
+
+1. Finish the tethered layout above (slot B `boot_b`, `misc`, userdata store).
+2. Build the preloader payload, crafted `tee1` image (from your donor old TEE)
+   and `expdb` kaeru image (from a fresh kaeru checkout and your `$HW/lk.img`).
+3. Read RPMB block 0 read-only and check that stored `(PL,TEE,LK)` matches the
+   versions your donor preloader, stock TEE and stock LK will present. RPMB
+   counters only go up; never write RPMB. On the tested stock unit all are
+   `0x0001`.
+4. With the device in BootROM, run `tools/octave_write_untethered.py` to write
+   `tee1`, `expdb`, stock `lk_b` (from your backup), then your donor `boot0`.
+   It checks every readback and requires `--ar-versions` to match.
+5. Power-cycle normally (no host). You should see USB `0e8d:2000` product
+   `Echo Studio Linux` without fastboot. Verify the cmdline and read AR again
+   in read-only mode.
+6. To revert, run `tools/octave_restore_untethered.py` with your verified
+   backup (and `--lk-image "$BUILD/octave-kaeru-lk_b.bin"` to return to the
+   tethered techo5 state), then run the tethered handbook boot check. Restore
+   uses readback verification and was validated on the original unit, but
+   nobody has independently reproduced it yet. Keep your backup and its
+   offline copy intact.

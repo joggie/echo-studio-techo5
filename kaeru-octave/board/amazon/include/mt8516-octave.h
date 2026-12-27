@@ -15,6 +15,12 @@
 #define GPIO_KEY_ACTION                   42
 #define GPIO_KEY_MUTE                     14
 
+/* Stock LK's fastboot-key check (prints "fastboot keys triggered") reads
+ * GPIO42 (Action) and forces fastboot when it is low. The untethered expdb
+ * build patches this function to return 0. The tethered build leaves it
+ * alone. */
+#define ACTION_FASTBOOT_KEY_FUNC_ADDR     0x41E1ACF0
+
 // Verified against octave LK 6f7225e-20230407_021107 (base 0x41E00000)
 #define MDELAY_FUNC_ADDR                  0x41E127A8
 #define THREAD_SLEEP_FUNC_ADDR            0x41E1B56C

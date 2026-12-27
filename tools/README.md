@@ -1,9 +1,14 @@
 # `tools/`: host-side tools
 
-> **Independent research / tethered only / BROM-open early units only / brick risk / no warranty.**
-> These tools operate on **your own** Echo Studio and **your own** verified backup. They
-> never write `boot0`/`boot1`/preloader, slot A (`lk_a`, `boot_a`, `system_a`), `tee*`,
-> `persist`, `kb`/`dkb`, or `cache`.
+> **Independent research / tethered or experimental untethered / BROM-open early units only / brick risk / no warranty.**
+> These tools work on **your own** Echo Studio and **your own** verified backup. The
+> default tethered tools never write `boot0`/`boot1`/preloader, slot A (`lk_a`, `boot_a`,
+> `system_a`), `tee*`, `persist`, `kb`/`dkb` or `cache`. The optional experimental
+> untethered tools (`octave_write_untethered.py`, `octave_restore_untethered.py`) only
+> write the four documented areas `tee1`, `expdb`, `lk_b` and `boot0` (your own donor
+> preloader). They need your own vulnerable pre-2023 preloader and matching old TEE image
+> (not hosted here), and they read RPMB block 0 read-only. **Never write RPMB;
+> anti-rollback counters only go up.**
 
 All scripts run from the firebreak checkout with firebreak's environment
 (`cd "$FIREBREAK" && uv run python "$REPO/tools/..."`) except the pure-stdlib file
@@ -19,6 +24,8 @@ hardcoding your IPs or paths.
 | `octave_verify_backup.py` | checks every backup file and boot area against `manifest.json`; must end `BACKUP_SET_VERIFIED_OK` |
 | `octave_tethered_boot.py` | tethered chainloader: kamakiri stage1 -> `stage3.bin` -> stock preloader with surgical RSA-check bypass -> fastboot -> optional `--boot-techo5` retry loop watching for the `Echo Studio Linux` USB console |
 | `octave_write_techo5.py` | writes only `misc expdb swdl boot_b lk_b` through BootROM + kamakiri stage2 with full readback SHA256 verification; generates BCB slot B active and pads images |
+| `octave_write_untethered.py` | optional experimental untethered route: writes `tee1`, `expdb`, stock `lk_b` (checked against your backup) and donor `boot0` with full readback verification. Reads RPMB block 0 read-only and stops unless `--ar-versions` matches the stored PL/TEE/LK exactly. Needs your own pre-2023 preloader and donor TEE (not shipped) plus locally built images; see `docs/untethered.md` |
+| `octave_restore_untethered.py` | restores `tee1`, `expdb`, `lk_b` and `boot0` from your verified backup (or `--lk-image` for the tethered kaeru `lk_b`), with full readback verification. Never writes RPMB. `--check-ar-only` only reads and prints RPMB block 0 |
 | `octave_deploy_store.py` | from the rescue shell over USB ACM + network: uploads the rootfs tar + checksums, unpacks slot `a`, verifies every file, creates store markers, adopts Wi-Fi/FPGA firmware, copies wake models, unmounts `/data` |
 | `octave_restore_stock.py` | restores `misc expdb swdl boot_b lk_b` (or explicitly named partitions) from your own verified backup via BootROM + kamakiri stage2, with readback verification; defaults to slot-B/scratch only |
 | `octave_restore_userdata.py` | streams your own `userdata.img` to `/dev/mmcblk0p16` (`write`), or reads it back (`verify`), from a running rescue shell with userdata unmounted, checking size/SHA256 against the manifest |
@@ -48,4 +55,7 @@ another switched plug or manual power cycling.
 Backups, manifests, extracted DTBs/firmware, built images and logs contain device-unique
 or vendor data. Keep them in `$WORK`, never in the repository. `extract/` writes private
 extracts; do not commit them. `octave_brom_dump.py` saves device identifiers to
-`boot1-idme-head.bin` and does not print them.
+`boot1-idme-head.bin` and does not print them. The untethered route also uses a
+user-supplied donor pre-2023 preloader and matching old TEE image. Never commit those, a
+donor dump, or any crafted TEE/expdb/boot0 image built from them. These tools only read
+RPMB and never write it; anti-rollback counters only go up.

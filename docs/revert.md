@@ -1,10 +1,16 @@
 # Revert Echo Studio (`octave`) to stock Fire OS
 
-> **Independent research / tethered only / brick risk / no warranty.**
+> **Independent research / tethered or experimental untethered / brick risk /
+> no warranty.**
 > Reverting uses **your own verified backup**. Never delete or move your
-> backups; keep a second offline copy. This procedure never writes slot A
-> (`lk_a`, `boot_a`, `system_a`), `boot0`/`boot1`/preloader, `tee1`/`tee2`,
-> `persist`, `kb`/`dkb`, or `cache`.
+> backups; keep a second offline copy. For the default tethered port, this
+> procedure never writes slot A (`lk_a`, `boot_a`, `system_a`),
+> `boot0`/`boot1`/preloader, `tee1`/`tee2`, `persist`, `kb`/`dkb` or `cache`.
+> If you used the optional experimental untethered route
+> (`docs/untethered.md`), it wrote `boot0`, `tee1`, `expdb` and `lk_b`. Restore
+> those four first with `tools/octave_restore_untethered.py` (see below) as
+> part of this revert. Never write RPMB; RPMB anti-rollback counters only go
+> up.
 
 The permanent techo5 layout only changes:
 
@@ -17,6 +23,33 @@ The permanent techo5 layout only changes:
 
 If you never deployed the store, userdata is unchanged; verify it instead of
 rewriting.
+
+### Before the stock revert: undo the optional untethered route
+
+If the unit went through the experimental untethered route, its flash differs
+from the tethered layout in four areas: `boot0` (donor pre-2023 preloader),
+`tee1` (crafted TEE), `expdb` (kaeru expdb image) and `lk_b` (stock signed
+LK). Restore them from your own verified backup with full readback checks.
+Use `--lk-image "$BUILD/octave-kaeru-lk_b.bin"` to return to the pre-untethered
+tethered techo5 state, or leave it out to restore stock `lk_b`:
+
+```sh
+cd "$FIREBREAK"
+uv run python "$REPO/tools/octave_restore_untethered.py" \
+    --backup-dir "$BACKUP" --kit "$KIT"
+# add --lk-image "$BUILD/octave-kaeru-lk_b.bin" to restore the tethered
+# kaeru lk_b instead of stock lk_b
+# expect: UNTETHERED_RESTORE_OK
+```
+
+The tool only reads RPMB block 0 and never writes it. `--check-ar-only`
+prints the stored anti-rollback versions without writing flash. The tool
+restores `boot0`, `tee1`, `expdb` and `lk_b` with full readback match, and it
+leaves `misc`, `boot_b`, `swdl`, slot A and userdata alone. See
+`docs/untethered.md` §7 for the full restore procedure and failure recovery.
+After this, continue with the stock revert below. (The stock
+`octave_restore_stock.py` also restores `misc expdb swdl boot_b lk_b` from the
+same backup.)
 
 ## 0. Preflight
 
@@ -168,10 +201,16 @@ To install techo5 again after a revert:
 
 ## 5. What is never touched
 
-* `boot0`, `boot1` (preloader/IDME/key area): never written by techo5 or
-  revert; restore only from your backup if you deliberately changed them.
+* `boot0`, `boot1` (preloader/IDME/key area): the default tethered techo5 port
+  and this stock revert never write them. The optional untethered route does
+  write your own donor preloader to `boot0` on purpose; undo that first with
+  `tools/octave_restore_untethered.py` from your backup.
 * `lk_a`, `boot_a`, `system_a` (slot A): stock Fire OS throughout; the
-  permanent techo5 layout does not modify them.
-* `tee1`, `tee2`, `persist`, `kb`, `dkb`, `cache`, `system_b`: untouched.
+  permanent techo5 layout and the untethered route do not modify them.
+* `tee2`, `persist`, `kb`, `dkb`, `cache`, `system_b`: this revert leaves them
+  alone, and so does the untethered route. Only the optional untethered route
+  changes `tee1`, and `tools/octave_restore_untethered.py` restores it.
+* **RPMB** is never written by any script here. Anti-rollback counters only go
+  up, so do not modify them.
 * Keep the original backup directory and its second offline copy; do not
   delete them after reverting.

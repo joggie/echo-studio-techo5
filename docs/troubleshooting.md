@@ -1,9 +1,10 @@
 # Troubleshooting
 
-> **Independent research / tethered only / BROM-open early units only / brick
-> risk / no warranty.** When asking for help, scrub logs first: no serials,
-> device type IDs, Wi-Fi SSID/PSK, HA PSKs/entry IDs, MAC addresses, private
-> IPs or private paths.
+> **Independent research / tethered or experimental untethered / BROM-open
+> early units only / brick risk / no warranty.** When you ask for help, scrub
+> logs first: no serials, device type IDs, Wi-Fi SSID/PSK, HA PSKs or entry
+> IDs, MAC addresses, private IPs, private paths, donor preloader/TEE or images.
+> Never write RPMB; anti-rollback counters only go up.
 
 ## 1. BootROM is not appearing
 
@@ -210,6 +211,12 @@ differ; document and adjust the mapping rather than guessing.
   lk_b`; it verifies each backup file against `manifest.json` and readback
   SHA256 after writing. Slot A partitions are only written if explicitly
   named.
+* `octave_restore_untethered.py` restores the four areas changed by the
+  optional experimental untethered route (`tee1`, `expdb`, `lk_b`, `boot0`)
+  from your verified backup (or `--lk-image` for the tethered kaeru `lk_b`),
+  with readback checks. It never writes RPMB; `--check-ar-only` only reads and
+  prints RPMB block 0. Run it before `octave_restore_stock.py` if you used the
+  untethered route. See `docs/untethered.md` §7.
 * `octave_restore_userdata.py` refuses if `/dev/mmcblk0p16` is mounted on the
   device: unmount `/data` in rescue first. It streams bytes with busybox
   `nc`+`dd`; do not mount the raw `userdata.img` read-write on the host.
@@ -238,3 +245,48 @@ differ; document and adjust the mapping rather than guessing.
 * **stage3 build:** set `BP` to your kamakiri `brom-payload` directory; it
   needs `common.c`, `libc.c` and headers from kamakiri plus clang/lld/LLVM
   tools. Output should be 500 bytes.
+
+## 13. Untethered route issues
+
+The optional experimental untethered route is documented in
+`docs/untethered.md`. It needs your own genuine pre-2023 octave preloader with
+`check_part_overlapped` intact and a matching old TEE image. The repo does not
+host either.
+
+* **`octave_write_untethered.py` stops with `RPMB_AR_MISMATCH` or an invalid
+  RPMB block:** do not bypass it, and never write RPMB. Compare the printed
+  stored header/PL/TEE/LK values with your donor preloader's declared PL
+  version, your stock TEE version and your stock LK trailer version (the tested
+  stock unit had `0x0001` for all three). A mismatch means the preloader's AR
+  gate would hang (stored > current) or write RPMB to raise counters (stored <
+  current, one-way door). Stop and investigate; restore from backup if needed.
+* **`--ar-versions` LK mismatch:** the LK value has to equal the version in your
+  backup `lk_b.img` trailer (`image+size-0x102..-0x101`). The tool parses and
+  checks it. Do not hand-edit the backup.
+* **Boot stops at fastboot `0bb4:0c01` instead of Echo Studio Linux:** either
+  the stock LK GPIO42 Action-key fastboot check (`0x41E1ACF0`) was not
+  neutralized in the expdb kaeru image, or you wrote the tethered `lk_b` kaeru
+  image to `expdb` instead of the untethered build. Rebuild with
+  `untethered/build_kaeru_expdb.sh` (which applies
+  `kaeru-octave/patches/untethered-expdb.diff`) and rewrite `expdb`. The
+  tethered `lk_b` build keeps the fastboot stop on purpose.
+* **Hangs or USB goes dark after the preloader `0e8d:2000` window:** the crafted
+  TEE/payload geometry does not match your preloader, or the payload did not
+  load `expdb`. Check that the donor TEE image matches the donor preloader and
+  that your pre-2023 preloader uses the tested geometry (or re-derive the
+  `build_tee.py` overrides and payload addresses). On the 2021-03-26 build the
+  real bdev base is `0x102a28` and the read method is `0x102a48`. Recover via
+  BootROM with Action held and `octave_restore_untethered.py`.
+* **Stock preloader rejects the chain, or there is no TEE fallback:** your
+  BootROM (SBC) has to accept the donor preloader, and that preloader has to
+  accept your stock signed `lk_b` and stock `tee2`. The tested donor 2021
+  preloader accepted the tested stock 2023 LK/TEE. If yours does not, the chain
+  stops before payload or before booting; restore from backup and stay tethered.
+* **Restore does not boot techo5 after `--lk-image`:** `misc` must still select
+  the techo5 slot B, and `boot_b` must still contain the techo5 boot image. Run
+  the tethered handbook boot helper (`tools/octave_tethered_boot.py
+  --boot-techo5 --attempts 8`) and confirm `TECHO5_BOOT_OK`; early resets are
+  retried.
+* **Never commit** a donor preloader/TEE image, donor dump, stock LK/TEE or
+  crafted/built image. The repository ships none. Keep all of them in `$WORK`
+  and scrub your logs.

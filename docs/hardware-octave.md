@@ -1,11 +1,11 @@
 # Echo Studio 1st gen (`octave`) hardware
 
-> **Independent research / tethered only / BROM-open early units only / brick
-> risk / no warranty.** The hardware facts below come from the stock
-> device trees in the author's own backup, Amazon's public GPL kernel source,
-> and read-only probing. No device-unique data or firmware bytes are included
-> here. Extract your own DTBs/firmware locally with `extract/` and do not
-> publish them.
+> **Independent research / tethered or experimental untethered / BROM-open
+> early units only / brick risk / no warranty / no Amazon firmware shipped.**
+> The hardware facts below come from the stock device trees in the author's own
+> backup, Amazon's public GPL kernel source, and read-only probing. No
+> device-unique data or firmware bytes are included here. Extract your own
+> DTBs/firmware locally with `extract/` and do not publish them.
 
 ## 1. Summary
 

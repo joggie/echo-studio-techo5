@@ -4,10 +4,14 @@
 > endorsed by Amazon, firebreak, kamakiri, kaeru, TECHO5, or their
 > contributors.
 >
-> **Tethered only. It does not self-boot.** Every power-on needs a host
-> running the tethered chainloader (`tools/octave_tethered_boot.py`) and the
-> physical Action-button power-on gesture (or an equivalent dongle). Slot A
-> stays stock Fire OS; techo5 runs from slot B with a persistent store on
+> **Tethered by default, with an optional experimental untethered route.**
+> Every power-on of the default port needs a host running the tethered
+> chainloader (`tools/octave_tethered_boot.py`) and the physical Action-button
+> gesture (or an equivalent dongle). There is also an optional experimental
+> untethered route that cold-boots to techo5 with no host. It only works if
+> you supply your own genuine **pre-2023 octave preloader with
+> `check_part_overlapped` intact**; this repository does not host one. Slot A
+> stays stock Fire OS, and techo5 runs from slot B with a persistent store on
 > userdata.
 >
 > **BROM-open early manufacture units only.** Tested on an early-production
@@ -16,10 +20,17 @@
 > units may differ; check your own unit before doing anything.
 >
 > **Brick risk. Make a full backup first.** Flashing or modifying `lk_b`,
-> `boot_b`, `misc`, `expdb`, `swdl`, or userdata can brick your device or lose
-> data. Read this README and the handbook first; make a complete backup and
-> verify it; keep slot A (`lk_a`, `boot_a`, `system_a`) untouched; readback
-> verify every write; keep a second offline copy of your backup. No warranty.
+> `boot_b`, `misc`, `expdb`, `swdl` or userdata can brick your device or lose
+> data. The optional untethered route also writes `boot0`, `tee1` and `expdb`,
+> using your own donor preloader/TEE and locally built images. Read this
+> README and the handbook first. Make a complete backup and verify it. Keep
+> slot A (`lk_a`, `boot_a`, `system_a`) untouched, read back every write, and
+> keep a second offline copy of your backup. No warranty.
+>
+> **Anti-rollback/RPMB is a one-way door.** RPMB version counters only go up;
+> a bad RPMB write can permanently brick the unit. Never write RPMB. The
+> untethered write tool reads RPMB block 0 read-only and stops unless
+> `--ar-versions` matches; see `docs/untethered.md` §2.
 >
 > **No Amazon firmware is shipped here.** You run this on your own device,
 > with your own verified backup and your own locally extracted inputs. This
@@ -35,9 +46,12 @@ a stock, BROM-open unit to **tethered techo5**: Linux (stock Amazon 4.4 ARM64
 kernel + armv7 Alpine userland) running the TECHO5 `echod` voice satellite,
 with Home Assistant ESPHome native API, Wi-Fi from the unit's own saved
 network, the 24-module LED ring, 7-microphone FPGA array, and safe low-volume
-CS42526 speaker playback.
+CS42526 speaker playback. The repository also documents an **optional
+experimental untethered route** in `docs/untethered.md`. It needs your own
+vulnerable pre-2023 preloader and does not ship as a prebuilt image.
 
-Permanent layout:
+Layout of the default tethered port (the optional untethered route changes
+`boot0`, `tee1`, `expdb` and `lk_b` as described in `docs/untethered.md`):
 
 | Slot / area | Content |
 | --- | --- |
@@ -56,6 +70,16 @@ SRAM with only its production-key RSA check bypassed -> genuine preloader
 loads `lk_b`/TEE/ATF -> kaeru fastboot `continue` -> `boot_b` kernel/ramdisk
 -> store slot -> techo5. Nothing in flash is patched by the tethered chain;
 the preloader trust bypass exists in SRAM for that boot only.
+
+**Optional experimental untethered route:** if you supply a genuine pre-2023
+octave preloader (`check_part_overlapped` intact), this route writes it to
+`boot0`, a crafted TEE image to `tee1`, a kaeru image to `expdb`, and your stock
+signed LK back to `lk_b`. The donor preloader then cold-boots through the
+overlap primitive to the same `boot_b`, store and techo5. The repository gives
+you the method, builders and restore tools, but **no donor preloader, TEE/LK
+image or crafted image**. We validated it on one unit. It is reversible with a
+verified backup, and nobody has independently reproduced it yet. Start with
+`docs/untethered.md`; the anti-rollback (RPMB) rules in §2 are mandatory.
 
 ## Built with LLMs
 
@@ -88,6 +112,12 @@ start, since you would be the first to follow these exact notes end to end, with
 all the brick risk that carries. If you get through it, please report back what
 you had to change so this can become a tested recipe.
 
+The optional experimental untethered route in `docs/untethered.md` has the
+same one-unit caveat. We validated it on the same BROM-open unit with one
+donor pre-2023 preloader. It is reversible with a verified backup, and nobody
+has independently reproduced it yet from the repository sources and fresh
+inputs.
+
 ## Repository layout
 
 ```text
@@ -100,21 +130,25 @@ docs/
   00-handbook-0-to-techo5.md   end-to-end walkthrough: stock -> tethered techo5
   hardware-octave.md           hardware, audio, LED, Wi-Fi, buttons, partitions
   boot-chain.md                BootROM/preloader/LK/TEE/kernel and tethered chain
+  untethered.md                experimental untethered method, builders, AR rules and restore
   revert.md                    restore slot-B/scratch + userdata to stock
   troubleshooting.md           BROM, udev, retries, rescue, Wi-Fi, audio, HA, builds
-  untethered-status.md         why it is tethered; what untethered would require
+  untethered-status.md         untethered route status, donor-preloader requirement, limits
 tools/                         host-side tools (see tools/README.md)
   octave_brom_dump.py          read-only full backup via BootROM + kamakiri
   octave_verify_backup.py      verify backup vs manifest
   octave_secureboot_check.py   read SBC/SLA/DAA from BootROM
   octave_tethered_boot.py      tethered chain + --boot-techo5 retry loop
   octave_write_techo5.py       write misc/expdb/swdl/boot_b/lk_b + readback
+  octave_write_untethered.py   write boot0/tee1/expdb/lk_b for untethered route + AR check
+  octave_restore_untethered.py restore the four untethered areas; --check-ar-only
   octave_deploy_store.py       deploy/verify rootfs store from rescue
   octave_restore_stock.py      restore stock partitions from your backup
   octave_restore_userdata.py   restore/verify userdata from your backup
   studio_usb_probe.py          preloader USB window probe
   usb_state_watch.py           USB stage logger
   plug.py                      optional Kasa HS100 power control
+untethered/                    experimental untethered builders: payload, crafted TEE, expdb kaeru
 kaeru-octave/                  port files/diffs for R0rt1z2/kaeru (AGPL-3.0-or-later)
 stage3/                        tethered preloader chainloader payload source (GPL-2.0-or-later)
 build/                         boot image/rootfs builder, echod patch, rootfs overlay, rescue init
@@ -144,6 +178,13 @@ Read `docs/00-handbook-0-to-techo5.md` before touching the device. In short:
    hash on device, then tethered boot into techo5 (`--boot-techo5`).
 7. Adopt the device in Home Assistant; keep the persistent PSK on userdata
    private. Revert with `docs/revert.md`.
+8. **Optional experimental untethered conversion:** only if you have your own
+   genuine pre-2023 octave preloader (`check_part_overlapped` intact) and a
+   matching old TEE image. Follow `docs/untethered.md` to build the payload,
+   crafted TEE and expdb kaeru image, check RPMB read-only, and write
+   `boot0`, `tee1`, `expdb` and `lk_b`. The repository does not host a donor
+   preloader/TEE or crafted images. Do not run this on a stock 2023 preloader;
+   anti-rollback/RPMB is a one-way door.
 
 All commands assume environment placeholders (see the handbook):
 
@@ -169,6 +210,8 @@ Never commit `$WORK`, `$BACKUP`, `$HW`, `$BUILD` or logs.
   [techo5](https://github.com/HuskerMinion/techo5),
   [techo5-dot](https://github.com/HuskerMinion/techo5-dot), and the inputs
   fetched by `techo5/tools/fetch-inputs.py --device dot --dot . --out inputs`.
+  Python `liblk`/`pyasn1` (from kaeru's `utils/requirements.txt`) are needed
+  for the tethered kaeru build and the optional untethered `build_tee.py`.
 * Physical access to the rear micro-USB service port and the Action button.
   A Kasa/TP-Link HS100 smart plug is optional (`plug.py`); otherwise use
   `--power-cycle-cmd` or cycle power manually.
@@ -177,12 +220,21 @@ Never commit `$WORK`, `$BACKUP`, `$HW`, `$BUILD` or logs.
 
 ## Key limitations
 
-* **Tethered only**: every power-on requires the host and Action-button
-  gesture; see `docs/untethered-status.md` for the technical status.
+* **Default tethered; untethered is experimental and needs your own pre-2023
+  preloader.** Every power-on of the default port needs the host and the
+  Action-button gesture. The optional untethered route (`docs/untethered.md`)
+  can boot straight to techo5 only if you supply a genuine pre-2023 octave
+  preloader (`check_part_overlapped` intact). The repo does not host one. We
+  validated it on one unit, and nobody has independently reproduced it yet.
+  Its restore path is documented and uses readback verification. See
+  `docs/untethered-status.md`.
 * **Early-production/BROM-open units only**; SBC/DAA are fused on tested
   units and the stock preloader verifies LK/TEE/ATF. The current 2023
   preloader is patched against the known koboreru TEE trick; do not expect a
-  flash-only unlock.
+  flash-only unlock without a vulnerable donor preloader.
+* **Anti-rollback/RPMB is a one-way door.** Never write RPMB. The untethered
+  write tool reads RPMB block 0 read-only and stops unless `--ar-versions`
+  matches. A bad RPMB write can permanently brick the unit.
 * **Intermittent early-boot reset**: the stock kernel occasionally resets
   ~8–9 s after `fastboot continue`; the `--boot-techo5` loop absorbs it with
   full power-cycle retries (10/10 cold starts validated, at most 2 attempts).
@@ -201,7 +253,7 @@ Never commit `$WORK`, `$BACKUP`, `$HW`, `$BUILD` or logs.
 
 Start with `docs/00-handbook-0-to-techo5.md`. Reference pages:
 `docs/hardware-octave.md`, `docs/boot-chain.md`, `docs/revert.md`,
-`docs/troubleshooting.md`, `docs/untethered-status.md`.
+`docs/troubleshooting.md`, `docs/untethered.md`, `docs/untethered-status.md`.
 
 ## License
 

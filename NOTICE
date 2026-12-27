@@ -12,10 +12,12 @@ verified device backup and from Amazon's public GPL source drop where needed.
 Component licenses and attribution
 ----------------------------------
 
-1. Original octave port glue, tools, extractors and documentation
+1. Original octave port glue, tools, extractors, untethered builders and
+   documentation
    Files: README.md, docs/, tools/ (except where noted), extract/,
-   build/build_octave_boot.py, build/rescue-init.sh, build/rootfs/,
-   build/echod-octave.patch
+   untethered/ (original payload source, build scripts and crafted-TEE
+   builder; kaeru patches live under kaeru-octave/), build/build_octave_boot.py,
+   build/rescue-init.sh, build/rootfs/, build/echod-octave.patch
    License: MIT (top-level LICENSE), Copyright (c) 2026 Echo Studio (octave)
    port contributors.
 
@@ -44,8 +46,11 @@ Component licenses and attribution
      OTHER DEALINGS IN THE SOFTWARE.
 
 2. kaeru-octave/
-   Port files for R0rt1z2/kaeru (https://github.com/R0rt1z2/kaeru),
-   tested at commit 7e114d76bab9e36dbbceb34071b2b0b3dcd5c85c.
+   Port files and patches for R0rt1z2/kaeru (https://github.com/R0rt1z2/kaeru),
+   tested at commit 7e114d76bab9e36dbbceb34071b2b0b3dcd5c85c, including the
+   optional experimental untethered expdb patch
+   (patches/untethered-expdb.diff; partition name change and GPIO42 stock
+   Action-key fastboot-trigger fix).
    Upstream copyright (c) 2023-2026 KAERU Labs, S.L.; developed by Roger Ortiz
    (@R0rt1z2), Mateo De la Hoz (@AntiEngineer) and Shomy (@shomykohai), and
    contributors. Upstream kaeru is licensed under AGPL-3.0-or-later; our port
@@ -81,8 +86,12 @@ Component licenses and attribution
    * python-kasa/Kasa, pyserial, libusb, Android platform-tools, Go, clang/LLVM,
      debugfs/e2fsprogs, dtc: external host tools under their own licenses.
    * Amazon Echo Studio hardware, Fire OS, stock kernel, preloader, LK, TEE,
-     firmware and Amazon GPL source drop: Amazon's property/terms; user obtains
-     and uses their own backups and public GPL source.
+     firmware and Amazon GPL source drop: Amazon's property and terms. You
+     obtain and use your own backups and the public GPL source. The experimental
+     untethered route uses no hosted Amazon binary. You supply your own
+     pre-2023 donor preloader, matching old TEE image, stock LK/TEE backup and
+     locally extracted inputs. No donor preloader/TEE image or crafted image is
+     distributed here.
 
 No warranty
 -----------

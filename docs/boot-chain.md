@@ -1,9 +1,12 @@
 # Echo Studio (`octave`) boot chain and the tethered mechanism
 
-> **Independent research / tethered only / BROM-open early units only / brick
-> risk / no warranty.** This page explains how the stock chain works, why the
-> permanent layout lives in slot B, and what the tethered host/stage3 chain
-> changes in SRAM only. It is not a self-boot unlock.
+> **Independent research / tethered or experimental untethered / BROM-open
+> early units only / brick risk / no warranty.** This page explains how the
+> stock chain works, why the permanent layout lives in slot B, and what the
+> tethered host/stage3 chain changes in SRAM only. On its own, it does not
+> self-boot. The optional experimental untethered route is in `untethered.md`
+> and needs your own vulnerable pre-2023 preloader; the repository does not
+> host one. The default chain described here is tethered.
 
 ## 1. Stock chain (unmodified)
 
@@ -29,7 +32,12 @@ Measured security state on the tested BROM-open unit: `GET_TARGET_CONFIG =
 0xE5` -> `SBC=1`, `SLA=0`, `DAA=1`. Writing an unsigned/patched LK to flash
 does not survive the stock preloader's RSA check. The preloader is also the
 2023-11-03 build with the patched overlap guard, so the old pre-2022 koboreru
-TEE-header route (donut/cupcake style) is not available. See
+TEE-header route (donut/cupcake style) does not work on the stock 2023
+preloader. If you supply your own genuine pre-2023 octave preloader with
+`check_part_overlapped` intact and a matching old TEE image, the optional
+experimental untethered route in `untethered.md` replaces `boot0`, `tee1`,
+`expdb` and `lk_b` and cold-boots through the overlap primitive. The repository
+does not host that preloader or TEE, or any prebuilt image. See also
 `untethered-status.md`.
 
 ## 2. Permanent slot layout

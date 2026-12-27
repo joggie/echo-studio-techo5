@@ -1,9 +1,10 @@
 CREDITS
 =======
 
-Independent Echo Studio 1st gen (octave) tethered techo5 port research.
-Not affiliated with, sponsored by, or endorsed by any of the projects or
-companies listed below.
+Independent research on the Echo Studio 1st gen (octave) tethered techo5
+port, plus an optional experimental untethered (koboreru) route documented in
+docs/untethered.md. Not affiliated with, sponsored by, or endorsed by any of
+the projects or companies listed below.
 
 Upstream projects this work builds on or interoperates with
 -----------------------------------------------------------
@@ -59,3 +60,9 @@ Hardware documentation in this repository was derived from the Echo Studio
 of the author's own BROM-open unit. No device-unique data (serials, device
 type IDs, Wi-Fi/HA secrets, partition backups or extracted firmware) is
 included.
+
+Acknowledgements
+----------------
+Thanks to davidwatters for sharing the pre-2021 Echo Studio eMMC dump that
+made the experimental untethered route validation possible. No part of that
+dump is included in this repository; users still supply their own inputs.

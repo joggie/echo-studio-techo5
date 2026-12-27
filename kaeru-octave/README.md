@@ -1,9 +1,11 @@
 # `kaeru-octave/`: Echo Studio (octave) port for kaeru
 
-> **Independent research / tethered only / BROM-open early units only / brick risk / no warranty.**
-> Only the permanent tethered layout is documented here: the patched LK is written to
-> `lk_b` (never `lk_a`), `boot0`/`boot1`/preloader are never touched, and every write must
-> be readback-verified against a verified backup.
+> **Independent research / tethered or experimental untethered / BROM-open early units only / brick risk / no warranty.**
+> The default tethered layout puts the patched LK in `lk_b` (never `lk_a`). The optional
+> experimental untethered route writes an `expdb` kaeru image and needs your own
+> vulnerable pre-2023 preloader; see `../docs/untethered.md`. The tethered route never
+> touches `boot0`/`boot1`, and every write has to be readback-verified against a verified
+> backup. RPMB anti-rollback counters only go up; never write RPMB.
 
 This directory contains **only our port files and diffs** for
 [R0rt1z2/kaeru](https://github.com/R0rt1z2/kaeru) (AGPL-3.0-or-later), not an upstream
@@ -87,6 +89,30 @@ Notes:
 * If your stock LK differs from `6f7225e-20230407_021107`, the addresses in
   `mt8516-octave.h`/`octave_defconfig` must be re-derived and re-validated before writing
   anything.
+
+## Untethered (expdb) build (optional experimental route)
+
+The optional untethered route uses a different kaeru image layout from the tethered
+port. Apply `patches/untethered-expdb.diff` on top of the port files above (fresh
+checkout) and use `../untethered/build_kaeru_expdb.sh`. The diff does two things:
+
+* changes `CONFIG_BOOTLOADER_PARTITION_NAME` from `"lk_b"` to `"expdb"`. Kaeru stage1
+  then looks for the `kaeru` sub-image inside `expdb`; the untethered preloader payload
+  loads the LK portion from `expdb` at the LK load address (`0x41E00000`), and the
+  `kaeru` sub-image has to live in the same partition.
+* adds a guarded `FORCE_RETURN(ACTION_FASTBOOT_KEY_FUNC_ADDR, 0)` in `board_early_init`.
+  `ACTION_FASTBOOT_KEY_FUNC_ADDR = 0x41E1ACF0` (in `mt8516-octave.h`) is the stock LK
+  check behind the `"fastboot keys triggered"` message, which samples GPIO42 (Action).
+  On the untethered route Action is held or taped for BootROM entry. Without this fix,
+  stock LK forces fastboot after kaeru's own `boot_mode_select` and the unit stops at
+  fastboot instead of booting `boot_b`. The fix only affects the untethered expdb build.
+  The tethered `lk_b` build does not apply this diff and keeps the fastboot stop that
+  the tethered host needs.
+
+Build with `../untethered/build_kaeru_expdb.sh` on a fresh kaeru checkout with your own
+extracted `lk.img`. Output goes to your private `$BUILD` and contains Amazon LK bytes, so
+never commit it. `tools/octave_write_untethered.py` pads the resulting image to 10 MiB
+and writes it to `expdb`. See `../docs/untethered.md` and `../untethered/README.md`.
 
 ## Upstream coordination
 

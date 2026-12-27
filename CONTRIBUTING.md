@@ -9,9 +9,10 @@ please read the safety and hygiene rules first.
 In scope:
 
 * octave-specific port glue for TECHO5/techo5-dot, echod, kaeru-octave, the
-  tethered stage3 payload, host tools, builders and documentation,
+  tethered stage3 payload, the experimental untethered builders/payload/docs,
+  host tools, builders and documentation,
 * bug fixes and clarity improvements in the extractors, backup/restore/write
-  tools, and hardware / boot-chain documentation,
+  tools, and hardware / boot-chain / untethered documentation,
 * coordination with upstream kaeru, TECHO5/techo5-dot and firebreak (link to
   upstream issues/PRs rather than forking their code here).
 
@@ -21,25 +22,38 @@ Out of scope:
   DTBs/DTS, bootloader/TEE/kernel binaries, key material, or third-party
   project trees (kamakiri, kaeru upstream, firebreak, techo5/techo5-dot,
   Alpine packages, wake-word models),
-* untethered bypass instructions not supported by a validated, documented
-  mechanism (see `docs/untethered-status.md`),
+* untethered bypass instructions outside the documented experimental route in
+  `docs/untethered.md`, or anything that relies on a hosted donor preloader,
+  donor TEE image, donor dump or prebuilt crafted image. The repository hosts
+  none; users supply their own inputs.
 * instructions or tooling that writes slot A (`lk_a`, `boot_a`, `system_a`),
-  `boot0`/`boot1`, the preloader, `tee*`, `persist`, `kb`/`dkb`, or `cache`.
+  `boot0`/`boot1`, the preloader, `tee*`, `persist`, `kb`/`dkb` or `cache` on
+  the default tethered route, or that writes RPMB on either route. The explicit
+  experimental untethered route may write only the four documented areas
+  (`boot0` with the user's donor preloader, `tee1`, `expdb`, `lk_b`) through
+  readback-verified tooling.
 
 ## Hard rules for contributions
 
 1. **Never include firmware or private device data.** No `*.img`, `*.bin`
-   (bootloader/preloader/LK/TEE/kernel/firmware), `boot0`/`boot1`, dumps,
-   extracted DTB/DTS, key blocks (`kb`/`dkb`), OTA files, `*.ko`, or backups.
+   (bootloader, preloader, LK, TEE, kernel or firmware), `boot0`/`boot1`,
+   donor pre-2023 preloader/TEE images or dumps, crafted TEE/expdb/boot0
+   images, dumps, extracted DTB/DTS, key blocks (`kb`/`dkb`), OTA files,
+   `*.ko` or backups.
 2. **Scrub secrets and personal data.** No device serials or device type IDs,
-   no Wi-Fi SSIDs/PSKs, no Home Assistant keys/tokens/entry IDs, no MAC
+   no Wi-Fi SSIDs or PSKs, no Home Assistant keys, tokens or entry IDs, no MAC
    addresses tied to a unit, no internal IP addresses, no private backup paths
-   or absolute home paths. Use placeholders such as `$REPO`, `$WORK`,
-   `$BACKUP`, `$FIREBREAK`, `$KIT`, `$BUILD`, `$HW`, `$DEVICE_IP`.
-   Do not add logs that cannot be safely scrubbed.
-3. **Preserve the revert path.** Tooling and docs must keep slot A stock and
-   must not delete, overwrite or move user backups. Every partition write must
-   be readback-verified.
+   or absolute home paths, and no donor-image hashes that point at a private
+   dump. Use placeholders such as `$REPO`, `$WORK`, `$BACKUP`, `$FIREBREAK`,
+   `$KIT`, `$BUILD`, `$HW`, `$DEVICE_IP`.
+   Do not add logs you cannot safely scrub.
+3. **Preserve the revert path and anti-rollback safety.** Tooling and docs must
+   keep slot A stock and must not delete, overwrite or move user backups. Every
+   partition write must be verified by readback. Never write RPMB or encourage
+   raising anti-rollback counters; they only go up, and a bad write can
+   permanently brick the unit. The untethered route must keep its
+   readback-verified restore path (`tools/octave_restore_untethered.py`) and
+   its read-only RPMB block 0 check.
 4. **Respect licenses and attribution.** Port files for kaeru remain
    AGPL-3.0-or-later; stage3 remains GPL-2.0-or-later; files derived from
    TECHO5 remain MIT with its notice; do not add code incompatible with those
@@ -58,8 +72,11 @@ Out of scope:
 * kaeru port: build cleanly against the stated upstream commit and confirm the
   produced `lk_b` image and partition size, without flashing slot A.
 * Hardware changes: describe the unit revision, backup verification, exact
-  partitions written/read back, and keep a tested revert path. Do not include
-  private serials or logs in the report.
+  partitions written and read back, and keep a tested revert path. Do not
+  include private serials, donor image hashes or serials, or logs in the
+  report. For untethered changes, also state the donor preloader/TEE build you
+  used locally, the read-only RPMB block 0 result and the restore verification.
+  Never attach an Amazon binary or built image.
 
 ## Reporting issues
 
