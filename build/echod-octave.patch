@@ -1462,6 +1462,42 @@ index 84891911..8ed7ec53 100644
  
  package speaker
  
+diff --git a/echod/internal/hardware/speaker/idle.go b/echod/internal/hardware/speaker/idle.go
+index 313c767e..ccc5f9d2 100644
+--- a/echod/internal/hardware/speaker/idle.go
++++ b/echod/internal/hardware/speaker/idle.go
+@@ -68,6 +68,10 @@ type ampGate struct {
+ 	mute    string
+ 	muted   string
+ 	unmuted string
++	// settle, where set, is how long the amplifier sits enabled behind the mute before the mute is
++	// let go. It overrides wakeSettle for an amplifier whose own startup is slower, such as the
++	// Echo Studio's CS42526 amplifier (stock mixer_paths.xml sleeps 800 ms after its switch).
++	settle time.Duration
+ 	// state, where set, is an amplifier the card has no control to sleep by: its own state, written
+ 	// behind the driver (the Echo Dot 4th gen's TAS5805M over I2C, amp_brownie.go), with false to
+ 	// sleep and true to wake. control and mute are empty there, and nothing is written to the mixer.
+@@ -283,6 +287,7 @@ func (p *Player) ampSleep() {
+ 	if !gateWrite(p, p.gate.sleep()) || !p.gate.set(false) {
+ 		slog.Warn("speaker: putting the amplifier to sleep failed; the next sound wakes it in full")
+ 	}
++	p.ampOnAt = time.Time{}
+ 	p.idle.settled(ampAsleep)
+ }
+ 
+@@ -334,8 +339,11 @@ func (p *Player) ampWake() {
+ 		slog.Error("speaker: the amplifier would not switch on; playing anyway", "tries", wakeTries)
+ 	}
+ 	p.wakeFails.Store(0)
++	if len(on) > 0 {
++		p.ampOnAt = time.Now()
++	}
+ 	if len(unmute) > 0 {
+-		time.Sleep(wakeSettle)
++		time.Sleep(p.ampSettle())
+ 		p.apply(unmute)
+ 	}
+ 	p.idle.settled(ampAwake)
 diff --git a/echod/internal/hardware/speaker/idleafter_dot_test.go b/echod/internal/hardware/speaker/idleafter_dot_test.go
 index 1b925e6a..f295f816 100644
 --- a/echod/internal/hardware/speaker/idleafter_dot_test.go
@@ -1504,10 +1540,10 @@ index beff3174..c803ce80 100644
  
 diff --git a/echod/internal/hardware/speaker/paths_octave.go b/echod/internal/hardware/speaker/paths_octave.go
 new file mode 100644
-index 00000000..69ebf803
+index 00000000..f6f3bb66
 --- /dev/null
 +++ b/echod/internal/hardware/speaker/paths_octave.go
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,204 @@
 +//go:build dot && octave
 +
 +package speaker
@@ -1659,6 +1695,10 @@ index 00000000..69ebf803
 +	mute:    "Ext_Speaker_Amp_Mute",
 +	muted:   "On",
 +	unmuted: "Off",
++	// Stock mixer_paths.xml sleeps 800 ms after raising Ext_Speaker_Amp_Switch ("Wooofer Pop fix"):
++	// the CS42526 amplifier needs that long to settle, and unmuting at 75 ms pops or crackles after
++	// every idle sleep.
++	settle: 800 * time.Millisecond,
 +}
 +
 +const mayHaveTAS5805M = false
@@ -1724,6 +1764,36 @@ index 00000000..b786ff5f
 +func (p *Player) attachOctaveTuning() {
 +	slog.Error("the octave board needs a build with the octave tag; playing without the five-driver tuning")
 +}
+diff --git a/echod/internal/hardware/speaker/paths_octave_test.go b/echod/internal/hardware/speaker/paths_octave_test.go
+new file mode 100644
+index 00000000..cb021265
+--- /dev/null
++++ b/echod/internal/hardware/speaker/paths_octave_test.go
+@@ -0,0 +1,24 @@
++//go:build dot && octave
++
++package speaker
++
++import (
++	"testing"
++	"time"
++)
++
++// The Studio's amplifier has its own 800 ms settle before its mute is released, as stock
++// mixer_paths.xml does to stop the woofer pop after an idle sleep.
++func TestOctaveAmpGateSettle(t *testing.T) {
++	if idleGate == nil || idleGate.settle != 800*time.Millisecond {
++		t.Fatalf("octave idle gate settle = %v, want 800ms", idleGate.settle)
++	}
++	p := &Player{gate: idleGate}
++	if got := p.ampSettle(); got != 800*time.Millisecond {
++		t.Fatalf("ampSettle = %v, want 800ms", got)
++	}
++	other := &Player{gate: &ampGate{}}
++	if got := other.ampSettle(); got != muteSettle {
++		t.Fatalf("default ampSettle = %v, want %v", got, muteSettle)
++	}
++}
 diff --git a/echod/internal/hardware/speaker/paths_radar_dot.go b/echod/internal/hardware/speaker/paths_radar_dot.go
 index 4b901994..664d78a1 100644
 --- a/echod/internal/hardware/speaker/paths_radar_dot.go
@@ -1745,7 +1815,7 @@ index a04508eb..9aa8a4cd 100644
  package speaker
  
 diff --git a/echod/internal/hardware/speaker/speaker.go b/echod/internal/hardware/speaker/speaker.go
-index 1c875966..32111221 100644
+index 1c875966..5ea2869e 100644
 --- a/echod/internal/hardware/speaker/speaker.go
 +++ b/echod/internal/hardware/speaker/speaker.go
 @@ -175,6 +175,10 @@ type Player struct {
@@ -1769,7 +1839,21 @@ index 1c875966..32111221 100644
  
  	// speaking is how many claims for words are playing (Driver.ClaimSpeech), and clearer the Clearer
  	// speech switch: with both, the write loop adds the speech shelf to the listener's own.
-@@ -456,11 +463,16 @@ func New() *Player {
+@@ -258,8 +265,11 @@ type Player struct {
+ 
+ 	// gate is the amplifier switched off while idle (idleGate), nil on every board that keeps it as it
+ 	// is; idle decides when, and claimed is a claim holding the speaker (Hold). See idle.go.
+-	gate    *ampGate
+-	idle    idleAmp
++	gate *ampGate
++	idle idleAmp
++	// ampOnAt is when AmpSwitch was last turned on, guarded by pathMu, so unmute waits the board's
++	// amplifier startup settle even when the first unmute comes from the write loop (unmute).
++	ampOnAt time.Time
+ 	claimed atomic.Bool
+ 	// wakeFails is the gated amplifier's wakes that failed in a row (ampWake).
+ 	wakeFails atomic.Int32
+@@ -456,11 +466,16 @@ func New() *Player {
  	p.voice, p.resampling = NewResampler(config.ResampleSinc)
  	p.SetVolume(VolumeSteps)
  	p.on.Store(config.DefaultASP)
@@ -1786,7 +1870,53 @@ index 1c875966..32111221 100644
  	t, err := loadDriverTuning()
  	if err != nil {
  		slog.Error("the driver tuning is not available, playing untuned", "err", err)
-@@ -1078,6 +1090,9 @@ func (p *Player) Run(ctx context.Context) error {
+@@ -728,6 +743,15 @@ func (p *Player) path(out Output) []kctl {
+ // waking it from an idle sleep, which a path written again (a start, a change of output, Reopen) is
+ // the moment for. The Echo 2nd gen's gate is its MuteSwitch, so it is switched here as before, and
+ // switching it on counts as awake for the idle gate.
++// ampSettle is how long an enabled amplifier sits behind its mute before the mute is let go: the
++// gate's own settle where one is set, otherwise the default mute settle.
++func (p *Player) ampSettle() time.Duration {
++	if p.gate != nil && p.gate.settle > 0 {
++		return p.gate.settle
++	}
++	return muteSettle
++}
++
+ func (p *Player) amp(on bool) {
+ 	if p.gate != nil && AmpSwitch == "" && MuteSwitch == "" {
+ 		if on {
+@@ -757,12 +781,16 @@ func (p *Player) amp(on bool) {
+ 	}
+ 	if !on {
+ 		p.apply(ampOff())
++		p.ampOnAt = time.Time{}
+ 		return
+ 	}
+ 	on1, release := ampOn(p.playing.Load())
+ 	p.apply(on1)
++	if len(on1) > 0 {
++		p.ampOnAt = time.Now()
++	}
+ 	if len(release) > 0 {
+-		time.Sleep(muteSettle)
++		time.Sleep(p.ampSettle())
+ 		p.apply(release)
+ 	}
+ }
+@@ -782,6 +810,11 @@ func (p *Player) unmute() {
+ 		// A stream started again after an idle sleep: the mute is let go, so the gate is awake.
+ 		p.idle.settled(ampAwake)
+ 	}
++	if !p.ampOnAt.IsZero() {
++		if wait := p.ampSettle() - time.Since(p.ampOnAt); wait > 0 {
++			time.Sleep(wait)
++		}
++	}
+ 	p.apply([]kctl{{name: MuteSwitch, value: "Off"}})
+ }
+ 
+@@ -1078,6 +1111,9 @@ func (p *Player) Run(ctx context.Context) error {
  		return errors.New("speaker: the playback device is not held")
  	}
  	buf := make([]byte, period*Channels*Bits/8)
@@ -1796,7 +1926,7 @@ index 1c875966..32111221 100644
  	defer raiseWritePriority()()
  
  	// The order the vendor HAL uses on a route change: route with the amplifier off, let the
-@@ -1219,12 +1234,18 @@ func (p *Player) Run(ctx context.Context) error {
+@@ -1219,12 +1255,18 @@ func (p *Player) Run(ctx context.Context) error {
  		}
  		if hold {
  			clear(buf)
@@ -1815,7 +1945,7 @@ index 1c875966..32111221 100644
  		if s := p.sink.Load(); s != nil {
  			// The sink gets the audio; the codec keeps its pace on silence.
  			s.push(buf)
-@@ -1232,7 +1253,11 @@ func (p *Player) Run(ctx context.Context) error {
+@@ -1232,7 +1274,11 @@ func (p *Player) Run(ctx context.Context) error {
  			sinking = true
  		}
  		sent := to
@@ -1828,7 +1958,7 @@ index 1c875966..32111221 100644
  			// A card with a slot per driver: the sink, the spectrum and the echo reference keep the
  			// stereo period, the card gets the drivers.
  			p.spread = p.spreadDrivers(to, ch, p.driven && !sinking, p.spread[:0])
-@@ -1461,7 +1486,7 @@ func (p *Player) fill(buf []byte) {
+@@ -1461,7 +1507,7 @@ func (p *Player) fill(buf []byte) {
  	out := p.Output()
  	speaker := (out == OutputSpeaker || out == OutputBoth) && !sinking
  	// A board with a slot per driver takes left and right whole: its tweeters are a side each.
@@ -1837,7 +1967,7 @@ index 1c875966..32111221 100644
  	mono := speaker && !stereo
  	mixAfter := mono && p.linked != nil
  
-@@ -1570,35 +1595,46 @@ func (p *Player) fill(buf []byte) {
+@@ -1570,35 +1616,46 @@ func (p *Player) fill(buf []byte) {
  			share = p.level[max(0, min(step, VolumeSteps))]
  		}
  		heat := int(p.heat.Load())
@@ -1905,7 +2035,7 @@ index 1c875966..32111221 100644
  	minStep := topLimitStep()
  	topLimit := speaker && minStep > 0 && step >= minStep
  	if !speaker {
-@@ -1673,6 +1709,15 @@ func (p *Player) fill(buf []byte) {
+@@ -1673,6 +1730,15 @@ func (p *Player) fill(buf []byte) {
  		binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*k)))
  	}
  	if !tuned {
@@ -1921,7 +2051,7 @@ index 1c875966..32111221 100644
  		if (topLimit && drain) || !p.topLim.idle() {
  			p.topLim.processS16Stereo(buf, topLimit)
  		}
-@@ -1683,6 +1728,48 @@ func (p *Player) fill(buf []byte) {
+@@ -1683,6 +1749,48 @@ func (p *Player) fill(buf []byte) {
  	// about what is playing.
  	stale := p.stale.Swap(false)
  
@@ -1970,7 +2100,7 @@ index 1c875966..32111221 100644
  	// Without a curve of its own, the volume attenuates what the tuning produced: the compressor
  	// then works on full-scale music at every volume. Each driver has independent limiter state;
  	// in mono the second chain, where there is one, waits, and is reset when stereo comes back.
-@@ -1927,12 +2014,20 @@ func (p *Player) SetStereo(on bool) bool {
+@@ -1927,12 +2035,20 @@ func (p *Player) SetStereo(on bool) bool {
  	return on
  }
  
@@ -1994,7 +2124,7 @@ index 1c875966..32111221 100644
  	on = on && p.hasTuning()
  	if on && !p.on.Load() {
  		p.stale.Store(true)
-@@ -1945,6 +2040,19 @@ func (p *Player) SetASP(on bool) bool {
+@@ -1945,6 +2061,19 @@ func (p *Player) SetASP(on bool) bool {
  // nothing on a device playing untuned — there is no chain to put it in.
  func (p *Player) SetTone(t asp.Tone) { p.tone.Store(t) }
  
