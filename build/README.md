@@ -20,7 +20,7 @@ their `fetch-inputs.py` output. They are **not** redistributed here.
 ## 1. Build echod with octave support
 
 Follow `docs/00-handbook-0-to-techo5.md`; in short, apply `echod-octave.patch` to a clean
-`techo5` checkout at the tested revision (commit `5dda64a0` was used for validation),
+`techo5` checkout at the tested revision (commit `81925b6e` was used for validation),
 then cross-build the daemon:
 
 ```sh
@@ -33,13 +33,13 @@ GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 \
     -o "$BUILD/echod-octave" ./cmd/echod
 ```
 
-The patch applies to a clean `techo5` checkout at the tested revision `5dda64a0`.
+The patch applies to a clean `techo5` checkout at the tested revision `81925b6e`.
 Build with `-tags "dot octave"`; `go test -tags "dot octave" ./...` and
 `go vet -tags "dot octave" ./...` pass, and the other dot, spot and panel build
 tags still compile. The patch contains no keys, secrets or device binaries.
 
-The patch adds the octave board (detected from `/proc/device-tree/compatible` containing
-`amzn,octave`, not from a hardcoded device type id), the 9-channel FPGA capture path and
+The patch adds the octave board (detected from `/proc/device-tree/model` containing
+`octave`, or the idme device type id), the 9-channel FPGA capture path and
 CS42526 playback path, 24-module dual-LP5036 LED ring support, the `gpio-privacy` mute
 backend, and safe mixer defaults. The patch also adds the five-driver octave
 playback chain in `internal/lib/asp/octave.go`, live Corner/Wall/Freespace room
@@ -91,6 +91,16 @@ Inputs required by the script (it fails loudly if any are missing):
   `--shairport` and `--nqptp`): optional AirPlay 2 receiver and clock, built with
   `$TECHO5/tools/linux/build-shairport-sync.sh`. Classic AirPlay uses Alpine's package;
   when the AirPlay 2 pair is missing, AirPlay stays classic.
+* Amazon wake-word engine helpers (optional, not shipped here):
+  `$TECHO5/bin/pryon_stream-arm`, `$TECHO5/bin/vendorwake-exec-arm`,
+  `$TECHO5/bin/vendorwake.wasm.gz` and `$TECHO5/bin/wasm_exec.js` (or
+  `--pryon-stream`, `--vendorwake-exec`, `--vendorwake-wasm`, `--wasm-exec`).
+  `pryon_stream` is the armv7 bionic helper built with the Android NDK by
+  `$TECHO5/tools/vendorwake/build.sh`, and the other files come from the same
+  script; they can also be extracted from an upstream `techo5-dot` release
+  rootfs. With both binaries present, the rootfs includes them and
+  `techo5-vendor-wake-adopt`, and echod offers **Alexa (Amazon's engine)** by
+  copying the engine from the unit's own read-only `system_a` at run time.
 * `btbridge` (or `--btbridge`) and a `--bt-modules` directory with
   `cmac.ko`, `bluetooth.ko` and `hci_vhci.ko` from
   `$TECHO5_DOT/tools/linux/build-bt-modules.sh` (built for the stock 4.4.22+
@@ -110,7 +120,11 @@ Outputs in `--out` (default `build/out`, git-ignored):
   device-unique firmware are inside (those are adopted into the userdata store on device).
   It carries D-Bus, Avahi, BlueZ/bluez-alsa, `/usr/local/bin/techo5-librespot`, the AirPlay
   binaries, `/usr/local/bin/btbridge` and the built Bluetooth modules in
-  `/usr/lib/techo5/modules/` when present.
+  `/usr/lib/techo5/modules/` when present. When the Amazon wake-word engine
+  helpers are supplied, it also carries `/usr/local/lib/techo5/pryon_stream`,
+  `vendorwake-exec` and the setup-page reader, plus
+  `/usr/local/sbin/techo5-vendor-wake-adopt`; the Amazon engine and models
+  themselves are never in the rootfs and are copied from `system_a` on demand.
 * `rootfs-manifest.tsv`, `rootfs-sha256sum.txt`: for on-device readback verification by
   `tools/octave_deploy_store.py`.
 * `rescue-initramfs.cpio.gz`: exact ramdisk embedded in the boot image.

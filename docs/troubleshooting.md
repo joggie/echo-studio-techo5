@@ -279,11 +279,11 @@ rather than guessing.
   `build_octave_boot.py` accepts a single fetched revision if an upstream
   package pin names an older APK, but errors on missing/multiple inputs.
 * **echod patch or build fails:** apply `build/echod-octave.patch` to a clean
-  `techo5` checkout at a compatible commit (tested `5dda64a0`). Build with
+  `techo5` checkout at a compatible commit (tested `81925b6e`). Build with
   `GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags "dot octave"
   -ldflags='-s -w -X github.com/HuskerMinion/techo5/echod/internal/layout.Version=v0.1.0-octave'
   ./cmd/echod`. The builder rejects non-32-bit-ARM ELFs. The patch applies
-  to clean `5dda64a0` and passes `go test -tags "dot octave" ./...` and
+  to clean `81925b6e` and passes `go test -tags "dot octave" ./...` and
   `go vet -tags "dot octave" ./...`; the dot, dot cannoli, dot donut, spot,
   panel and untagged builds still compile.
 * **Boot image > 16 MiB:** the builder errors rather than truncating. Check
@@ -477,3 +477,29 @@ is the supported path in this build.
   on octave because rootfs slots and the store live on userdata; do not try to
   remount them read-only while the system is running. `22/tcp` is allowed only
   while the SSH switch is on.
+
+## 19. Wake words and Amazon's engine
+
+**Alexa (Amazon's engine)** is only offered when the rootfs has
+`/usr/local/lib/techo5/pryon_stream` and
+`/usr/local/lib/techo5/vendorwake-exec` plus
+`/usr/local/sbin/techo5-vendor-wake-adopt`. Rebuild and redeploy the rootfs
+with those helper files (`build_octave_boot.py --pryon-stream ... --vendorwake-exec ...`)
+if the choice is absent in Home Assistant; the built-in microWakeWord and
+openWakeWord models work without them.
+
+Choosing it copies Amazon's engine and Alexa model from the unit's own
+read-only `system_a` (`/dev/mmcblk0p13`) into `/store/techo5/vendor-wake`
+(about 35 MiB). The release repository and rootfs never contain Amazon's
+engine. Test the sandbox from SSH with a 16 kHz mono WAV:
+
+```sh
+/usr/local/lib/techo5/vendorwake-exec test --store /store/techo5 \
+  --wav /tmp/clip.wav --realtime
+```
+
+A working helper prints `ACCEPT keyword="ALEXA"` and exits 0. The Studio's
+4.4 kernel has no pid, net, ipc or uts namespace, so the sandbox logs that it
+runs without them; the mount namespace, chroot, dropped uid, rlimits and
+seccomp filter still apply. Wake detection is local, and the following voice
+turn still goes to Home Assistant.

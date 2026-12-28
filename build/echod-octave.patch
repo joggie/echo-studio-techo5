@@ -1,20 +1,8 @@
-diff --git a/echod/internal/component/all/all.go b/echod/internal/component/all/all.go
-index 12d36fb0..8deb6250 100644
---- a/echod/internal/component/all/all.go
-+++ b/echod/internal/component/all/all.go
-@@ -40,6 +40,7 @@ import (
- 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/home"
- 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/improv"
- 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/light"
-+	_ "github.com/HuskerMinion/techo5/echod/internal/feature/linein"
- 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/localnames"
- 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/maintenance"
- 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/media"
 diff --git a/echod/internal/component/all/all_test.go b/echod/internal/component/all/all_test.go
-index 3447a4db..0bc6bf6e 100644
+index 08ca96de..6583e8c7 100644
 --- a/echod/internal/component/all/all_test.go
 +++ b/echod/internal/component/all/all_test.go
-@@ -390,7 +390,9 @@ func TestEveryComponentStillRegisters(t *testing.T) {
+@@ -393,7 +393,9 @@ func TestEveryComponentStillRegisters(t *testing.T) {
  
  	want := slices.DeleteFunc(slices.Clone(registered), func(id string) bool { return slices.Contains(notOnThisDevice, id) })
  	want = append(want, deviceSpecific...)
@@ -50,7 +38,7 @@ index 00000000..92119050
 +
 +var buildMissing []string
 diff --git a/echod/internal/config/speaker.go b/echod/internal/config/speaker.go
-index f30c95cb..660a1b80 100644
+index 14855904..b2a5f689 100644
 --- a/echod/internal/config/speaker.go
 +++ b/echod/internal/config/speaker.go
 @@ -43,6 +43,10 @@ type Speaker struct {
@@ -100,11 +88,65 @@ index 37d6e782..ce3479d8 100644
 +func (w StreamingWriter) LineIn(on bool) error {
 +	return w.st.Update(func(c *Config) { c.Streaming.LineInOff = !on })
 +}
+diff --git a/echod/internal/feature/firmware/source_test.go b/echod/internal/feature/firmware/source_test.go
+index f3922de8..bdac03a8 100644
+--- a/echod/internal/feature/firmware/source_test.go
++++ b/echod/internal/feature/firmware/source_test.go
+@@ -74,6 +74,9 @@ func TestACheckOfASourceLeftIsDropped(t *testing.T) {
+ 
+ // A manifest past its expiry was fetched all the same: the card no longer says the source can't be reached.
+ func TestAnExpiredAnswerIsAnAnswerFromTheSource(t *testing.T) {
++	if !update.Published() {
++		t.Skip("this build publishes no update channel")
++	}
+ 	u := &Firmware{entity: &esphome.Update{}}
+ 	u.sourceErr = "Can't reach the update source"
+ 	was := fetchManifest
+diff --git a/echod/internal/feature/linein/hears.go b/echod/internal/feature/linein/hears.go
+index 9f7899ee..d9bd43c8 100644
+--- a/echod/internal/feature/linein/hears.go
++++ b/echod/internal/feature/linein/hears.go
+@@ -1,3 +1,5 @@
++//go:build !dot || !octave
++
+ package linein
+ 
+ import "github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 diff --git a/echod/internal/feature/linein/linein.go b/echod/internal/feature/linein/linein.go
+index 8908766c..2e05ba44 100644
+--- a/echod/internal/feature/linein/linein.go
++++ b/echod/internal/feature/linein/linein.go
+@@ -1,3 +1,5 @@
++//go:build !dot || !octave
++
+ // Package linein plays what a device on an AUX cable sends into the jack, on a board whose jack is an
+ // input too (speaker.HasLineIn), while the Audio output choice says it is one. It is received audio like a
+ // phone's over Bluetooth: it takes the speaker when it starts, a voice turn ducks it, and the volume, pause
+diff --git a/echod/internal/feature/linein/linein_other.go b/echod/internal/feature/linein/linein_other.go
+new file mode 100644
+index 00000000..6af85c50
+--- /dev/null
++++ b/echod/internal/feature/linein/linein_other.go
+@@ -0,0 +1,4 @@
++//go:build !dot || !octave
++
++// Package linein is empty on devices without the Echo Studio's CS42526 line-in capture path.
++package linein
+diff --git a/echod/internal/feature/linein/linein_test.go b/echod/internal/feature/linein/linein_test.go
+index 642f0e48..4a1b1d87 100644
+--- a/echod/internal/feature/linein/linein_test.go
++++ b/echod/internal/feature/linein/linein_test.go
+@@ -1,3 +1,5 @@
++//go:build !dot || !octave
++
+ package linein
+ 
+ import (
+diff --git a/echod/internal/feature/linein/octave.go b/echod/internal/feature/linein/octave.go
 new file mode 100644
 index 00000000..962da818
 --- /dev/null
-+++ b/echod/internal/feature/linein/linein.go
++++ b/echod/internal/feature/linein/octave.go
 @@ -0,0 +1,367 @@
 +//go:build dot && octave
 +
@@ -473,21 +515,11 @@ index 00000000..962da818
 +	}
 +	return math.Sqrt(sum / float64(count))
 +}
-diff --git a/echod/internal/feature/linein/linein_other.go b/echod/internal/feature/linein/linein_other.go
-new file mode 100644
-index 00000000..6af85c50
---- /dev/null
-+++ b/echod/internal/feature/linein/linein_other.go
-@@ -0,0 +1,4 @@
-+//go:build !dot || !octave
-+
-+// Package linein is empty on devices without the Echo Studio's CS42526 line-in capture path.
-+package linein
 diff --git a/echod/internal/feature/media/player.go b/echod/internal/feature/media/player.go
-index 0a54eafc..73350c37 100644
+index cc4c779d..c7b2f845 100644
 --- a/echod/internal/feature/media/player.go
 +++ b/echod/internal/feature/media/player.go
-@@ -79,6 +79,7 @@ type Player struct {
+@@ -80,6 +80,7 @@ type Player struct {
  	// stereo plays athena's two internal speakers in stereo; there only on a board that can.
  	stereo       *esphome.Switch
  	bass, treble *esphome.Number
@@ -495,7 +527,7 @@ index 0a54eafc..73350c37 100644
  	gain         *esphome.Number
  	gainApply    func(int) error
  	gainMu       sync.Mutex
-@@ -273,6 +274,12 @@ func Get() *Player {
+@@ -279,6 +280,12 @@ func Get() *Player {
  }
  
  func build() *Player {
@@ -508,7 +540,7 @@ index 0a54eafc..73350c37 100644
  	p := &Player{
  		sleep: newSleeper(),
  		mp: &esphome.MediaPlayer{
-@@ -362,7 +369,7 @@ func build() *Player {
+@@ -368,7 +375,7 @@ func build() *Player {
  				ObjectID: "bass",
  				Name:     "Bass",
  				Icon:     "mdi:tune-vertical",
@@ -517,7 +549,7 @@ index 0a54eafc..73350c37 100644
  			},
  			Min: -asp.ToneRange, Max: asp.ToneRange, Step: 1, Unit: "dB",
  			Mode: esphome.NumberBox,
-@@ -372,7 +379,7 @@ func build() *Player {
+@@ -378,7 +385,7 @@ func build() *Player {
  				ObjectID: "treble",
  				Name:     "Treble",
  				Icon:     "mdi:tune-vertical",
@@ -526,7 +558,7 @@ index 0a54eafc..73350c37 100644
  			},
  			Min: -asp.ToneRange, Max: asp.ToneRange, Step: 1, Unit: "dB",
  			Mode: esphome.NumberBox,
-@@ -410,6 +417,17 @@ func build() *Player {
+@@ -416,6 +423,17 @@ func build() *Player {
  			},
  		},
  	}
@@ -544,7 +576,7 @@ index 0a54eafc..73350c37 100644
  	p.quiet = newQuiet()
  	p.night = newNight()
  	p.voiceVol = newLaneOffset("voice_volume", "Voice volume", "mdi:account-voice")
-@@ -451,6 +469,10 @@ func build() *Player {
+@@ -457,6 +475,10 @@ func build() *Player {
  	if speaker.HasJack {
  		bases = append(bases, &p.output.Base)
  	}
@@ -555,7 +587,7 @@ index 0a54eafc..73350c37 100644
  	for _, sel := range p.layers {
  		bases = append(bases, &sel.Base)
  	}
-@@ -729,6 +751,9 @@ func (p *Player) Entities() []esphome.Entity {
+@@ -721,6 +743,9 @@ func (p *Player) Entities() []esphome.Entity {
  	if speaker.HasJack {
  		out = append(out, p.output)
  	}
@@ -565,7 +597,7 @@ index 0a54eafc..73350c37 100644
  	if speaker.Get().CanStereo() {
  		out = append(out, p.stereo)
  	}
-@@ -750,6 +775,33 @@ func OutputChoices() []string {
+@@ -745,6 +770,33 @@ func OutputChoices() []string {
  func (p *Player) Output() string          { return p.output.Get() }
  func (p *Player) SetOutput(choice string) { p.output.OnCommand(choice) }
  
@@ -599,7 +631,7 @@ index 0a54eafc..73350c37 100644
  // QuietChoices are the Quiet hours choices, as Home Assistant lists them, Off first; Quiet is the one
  // in force, and SetQuiet chooses one, as Home Assistant does.
  func (p *Player) QuietChoices() []string { return p.quiet.Options }
-@@ -861,6 +913,15 @@ func (p *Player) Restore(c config.Config) {
+@@ -865,6 +917,15 @@ func (p *Player) Restore(c config.Config) {
  	p.treble.Set(float32(c.Speaker.Treble))
  	p.applyTone()
  	slog.Info("restored", "what", "tone", "bass", c.Speaker.Bass, "treble", c.Speaker.Treble)
@@ -614,12 +646,21 @@ index 0a54eafc..73350c37 100644
 +	}
  }
  
- // applyTone hands the speaker what the two numbers say.
+ // SpeakerEQ is whether Speaker EQ is asked for, in force or not (asp.OnCommand).
 diff --git a/echod/internal/hardware/led/led.go b/echod/internal/hardware/led/led.go
-index cadb6992..9aa8c560 100644
+index 15ba6779..941ed7fb 100644
 --- a/echod/internal/hardware/led/led.go
 +++ b/echod/internal/hardware/led/led.go
-@@ -111,16 +111,19 @@ type Ring struct {
+@@ -16,6 +16,8 @@ import (
+ 	"strconv"
+ 	"strings"
+ 	"sync"
++
++	"github.com/HuskerMinion/techo5/echod/internal/layout"
+ )
+ 
+ // DefaultPath is the is31fl3236 i2c device directory.
+@@ -111,16 +113,18 @@ type Ring struct {
  	single    bool
  	singleMax [3]int
  
@@ -633,14 +674,13 @@ index cadb6992..9aa8c560 100644
 -	classAttr  string
 -	classOrder [3]int
 -	classLit   bool
-+	// class is a ring of RGB LED class devices, the Echo Dot 5th gen's (12 modules) or the Echo
-+	// Studio's (24 modules, two LP5036 chips): classDirs are their directories in physical order,
-+	// classPerSeg is how many adjacent modules one logical segment spans (1 on the Dot, 2 on the
-+	// Studio), classAttr is the RGB attribute ("color" on the stock 5.4 kernel, "multi_intensity" on
-+	// mainline Linux led-class-multicolor), classOrder maps output position to R/G/B (0/1/2) from
-+	// multi_index (e.g. "green red blue" on mainline lp50xx), and classLit says each one's
-+	// brightness (the chip's per-module dimming, which the kernel zeroes whenever its trigger is
-+	// taken off) has been put at full.
++	// class is a ring of RGB LED class devices: the Echo Dot 5th gen's twelve, the Echo Studio's
++	// twenty-four paired into twelve segments (classPerSeg 2), the Echo 4th gen's twenty-four, or
++	// the Echo Pop's bar of five. classDirs are their directories, classAttr is the RGB attribute
++	// ("color" on the stock 5.4 kernel, "multi_intensity" on mainline Linux led-class-multicolor),
++	// classOrder maps output position to R/G/B (0/1/2) from multi_index (e.g. "green red blue" on
++	// mainline lp50xx), and classLit says each one's brightness (the chip's per-module dimming,
++	// which the kernel zeroes whenever its trigger is taken off) has been put at full.
 +	classDirs   []string
 +	classPerSeg int
 +	classAttr   string
@@ -649,77 +689,67 @@ index cadb6992..9aa8c560 100644
  }
  
  func New() *Ring {
-@@ -150,8 +153,11 @@ func findClassRing(dir string) (*Ring, bool) {
+@@ -150,7 +154,8 @@ func findClassRing(dir string) (*Ring, bool) {
  	return nil, false
  }
  
 -// newClassRing is the Echo Dot 5th gen's ring, when all twelve of its modules are there.
--// Supports both the stock 5.4 "color" attribute and mainline Linux multicolor "multi_intensity".
-+// newClassRing is a complete LED class ring: the Echo Dot 5th gen's twelve modules or the Echo
-+// Studio's twenty-four (two LP5036 chips, ledmod_0..23), whose adjacent modules are paired into the
-+// same twelve logical segments. Every module must be present, contiguous from 0, and the count a
-+// multiple of Segments. Supports both the stock 5.4 "color" attribute and mainline Linux multicolor
-+// "multi_intensity".
++// newClassRing is a complete LED class ring: the Echo Dot 5th gen's twelve, the Echo Studio's
++// twenty-four paired into twelve segments, the Echo 4th gen's twenty-four, or the Echo Pop's bar.
+ // Supports both the stock 5.4 "color" attribute and mainline Linux multicolor "multi_intensity".
  func newClassRing(prefix string) (*Ring, bool) {
  	attr := ""
- 	for _, candidate := range []string{"color", "multi_intensity"} {
-@@ -163,16 +169,34 @@ func newClassRing(prefix string) (*Ring, bool) {
- 	if attr == "" {
- 		return nil, false
- 	}
--	r := &Ring{Path: filepath.Dir(prefix), classAttr: attr, classOrder: [3]int{0, 1, 2}}
-+	matches, _ := filepath.Glob(prefix + "*")
-+	modules := make(map[int]string, len(matches))
-+	for _, m := range matches {
-+		suffix := strings.TrimPrefix(m, prefix)
-+		n, err := strconv.Atoi(suffix)
-+		if err != nil || n < 0 {
-+			continue
+@@ -191,6 +196,11 @@ func newClassRing(prefix string) (*Ring, bool) {
+ 	// The Echo 4th gen's ring is twenty-four modules on two LP5036s (ledmod_0 to _11 and _12 to _23).
+ 	if strings.Contains(filepath.Base(prefix), laserChip) && present(prefix+"23/"+attr) && !present(prefix+"24/"+attr) {
+ 		count = laserModules
++		// The Echo Studio uses the same twenty-four modules but wires each logical segment to two
++		// adjacent modules (0/1, 2/3, ...), without the Echo 4th gen's reversal and blend.
++		if layout.Octave() {
++			r.classPerSeg = 2
 +		}
-+		modules[n] = m
-+	}
-+	if len(modules) < Segments || len(modules)%Segments != 0 {
-+		return nil, false
-+	}
-+	for n := range len(modules) {
-+		if _, ok := modules[n]; !ok {
-+			return nil, false
-+		}
-+	}
-+	r := &Ring{Path: filepath.Dir(prefix), classAttr: attr, classOrder: [3]int{0, 1, 2}, classPerSeg: len(modules) / Segments}
- 	if attr == "multi_intensity" {
--		// All 12 ring modules on the same LED driver share one channel wire order.
-+		// All ring modules on the same LED driver share one channel wire order.
- 		if b, err := os.ReadFile(prefix + "0/multi_index"); err == nil {
- 			if order, ok := parseMultiIndex(string(b)); ok {
- 				r.classOrder = order
- 			}
- 		}
  	}
--	for n := range Segments {
-+	for n := range len(modules) {
+ 	for n := range count {
  		dir := prefix + strconv.Itoa(n)
- 		if _, err := os.Stat(dir + "/" + attr); err != nil {
- 			return nil, false
-@@ -237,8 +261,12 @@ func (r *Ring) setClass(vals []byte) error {
- 	if err := r.lightClass(); err != nil {
- 		return err
+@@ -257,6 +267,13 @@ func (r *Ring) classFrame(vals []byte) []byte {
+ 	if n == Segments {
+ 		return vals
  	}
-+	per := r.classPerSeg
-+	if per < 1 {
-+		per = 1
++	if per := r.classPerSeg; per > 1 && n == per*Segments {
++		out := make([]byte, 3*n)
++		for k := range n {
++			copy(out[3*k:3*k+3], vals[3*(k/per):3*(k/per)+3])
++		}
++		return out
 +	}
- 	for n, dir := range r.classDirs {
--		at := 3 * n
-+		at := 3 * (n / per)
- 		if r.last != nil && bytes.Equal(vals[at:at+3], r.last[at:at+3]) {
- 			continue
- 		}
+ 	if n == laserModules {
+ 		return laserFrame(vals)
+ 	}
+@@ -348,8 +365,8 @@ func (r *Ring) setClass(vals []byte) error {
+ 	return nil
+ }
+ 
+-// Class reports whether the ring is LED class devices: the Echo Dot 5th gen's twelve, the Echo 4th gen's
+-// twenty-four, or the Echo Pop's five.
++// Class reports whether the ring is LED class devices: the Echo Dot 5th gen's twelve, the Echo Studio's
++// or the Echo 4th gen's twenty-four, or the Echo Pop's five.
+ func (r *Ring) Class() bool { return r.classDirs != nil }
+ 
+ // newSingle is the Echo Input's one LED at dir, when its three channels are there.
 diff --git a/echod/internal/hardware/led/ring_class_test.go b/echod/internal/hardware/led/ring_class_test.go
-index f2ca54f3..c0ea05a2 100644
+index f2ca54f3..948168df 100644
 --- a/echod/internal/hardware/led/ring_class_test.go
 +++ b/echod/internal/hardware/led/ring_class_test.go
-@@ -258,3 +258,74 @@ func TestTheDot5MainlineMulticolorRingWritesMultiIntensity(t *testing.T) {
+@@ -5,6 +5,8 @@ import (
+ 	"path/filepath"
+ 	"strconv"
+ 	"testing"
++
++	"github.com/HuskerMinion/techo5/echod/internal/layout"
+ )
+ 
+ // classRing makes the Echo Dot 5th gen's twelve is31fl3246 modules under a temporary directory, as the
+@@ -258,3 +260,77 @@ func TestTheDot5MainlineMulticolorRingWritesMultiIntensity(t *testing.T) {
  		}
  	}
  }
@@ -727,6 +757,9 @@ index f2ca54f3..c0ea05a2 100644
 +// The Echo Studio's ring has two LP5036 chips and 24 modules; each logical segment drives its two
 +// adjacent modules, and every module is lit and updated, not just the first chip's twelve.
 +func TestTheStudioRingPairsAdjacentModules(t *testing.T) {
++	was := layout.Board
++	layout.Board = "octave"
++	defer func() { layout.Board = was }()
 +	prefix := filepath.Join(t.TempDir(), "lp5036-ledmod_")
 +	for n := range 2 * Segments {
 +		dir := prefix + strconv.Itoa(n)
@@ -1081,7 +1114,7 @@ index 00000000..f9b5574d
 +	return string(b[i:])
 +}
 diff --git a/echod/internal/hardware/mic/gain.go b/echod/internal/hardware/mic/gain.go
-index 24cae68c..feeddf37 100644
+index 4bb9aabd..b476817d 100644
 --- a/echod/internal/hardware/mic/gain.go
 +++ b/echod/internal/hardware/mic/gain.go
 @@ -36,6 +36,10 @@ func inputControls(adc string) map[string]uint32 {
@@ -1107,10 +1140,10 @@ index 24cae68c..feeddf37 100644
  	if err != nil {
  		slog.Error("selecting microphone mixer failed", "err", err)
 diff --git a/echod/internal/hardware/mic/mic.go b/echod/internal/hardware/mic/mic.go
-index 5520a287..c4d05a72 100644
+index 324dc4e0..e5d7d257 100644
 --- a/echod/internal/hardware/mic/mic.go
 +++ b/echod/internal/hardware/mic/mic.go
-@@ -382,6 +382,11 @@ func (s *Source) ListenRaw() (<-chan []byte, func()) {
+@@ -418,6 +418,11 @@ func (s *Source) ListenRaw() (<-chan []byte, func()) {
  	}
  }
  
@@ -1122,7 +1155,7 @@ index 5520a287..c4d05a72 100644
  // Decode splits an interleaved frame into one slice per microphone, narrowed to 16 bits.
  func Decode(raw []byte) [][]int16 { return decode(raw, 0, Mics) }
  
-@@ -402,7 +407,11 @@ func decode(raw []byte, first, n int) [][]int16 {
+@@ -438,7 +443,11 @@ func decode(raw []byte, first, n int) [][]int16 {
  		off := f * frameBytes
  		for c := range out {
  			at := off + (first+c)*3
@@ -1135,7 +1168,7 @@ index 5520a287..c4d05a72 100644
  		}
  	}
  	return out
-@@ -702,7 +711,11 @@ func Mono(raw []byte) []int16 {
+@@ -765,7 +774,11 @@ func Mono(raw []byte) []int16 {
  	out := make([]int16, len(raw)/frameBytes)
  	for i := range out {
  		o := i*frameBytes + CenterMic*3
@@ -1148,7 +1181,7 @@ index 5520a287..c4d05a72 100644
  	}
  	return out
  }
-@@ -710,6 +723,11 @@ func Mono(raw []byte) []int16 {
+@@ -773,6 +786,11 @@ func Mono(raw []byte) []int16 {
  func captureDevice() (int, int, alsa.Config, error) {
  	cfg := alsa.Config{Channels: Channels, Rate: Rate, Format: alsa.FormatS24_3LE,
  		Bits: Bits, PeriodSize: period, Periods: periods}
@@ -1157,8 +1190,8 @@ index 5520a287..c4d05a72 100644
 +		// 1..10 periods. The Source still consumes 20 ms application frames from this stream.
 +		cfg.PeriodSize, cfg.Periods = 513, 2
 +	}
- 	if layout.Board == "cronos" {
- 		card, device, found, err := alsa.FindPCM("mt8163cronos", "Microphones", true)
+ 	if id := namedCaptureCard(layout.Board, layout.CheckersMainline(), layout.SpotMainline(), layout.CrownMainline()); id != "" {
+ 		card, device, found, err := alsa.FindPCM(id, "Microphones", true)
  		if err != nil {
 diff --git a/echod/internal/hardware/mic/miccal_octave_test.go b/echod/internal/hardware/mic/miccal_octave_test.go
 new file mode 100644
@@ -1298,7 +1331,7 @@ index 00000000..5964d3f1
 +	}
 +}
 diff --git a/echod/internal/hardware/privacy/platform_donut.go b/echod/internal/hardware/privacy/platform_donut.go
-index a15ba592..d371b2e1 100644
+index 4907a1ae..9934a9f2 100644
 --- a/echod/internal/hardware/privacy/platform_donut.go
 +++ b/echod/internal/hardware/privacy/platform_donut.go
 @@ -1,4 +1,4 @@
@@ -1317,34 +1350,6 @@ index e7248186..028971b0 100644
  
  package privacy
  
-diff --git a/echod/internal/hardware/speaker/format.go b/echod/internal/hardware/speaker/format.go
-index 8557c2e1..02a5c0a0 100644
---- a/echod/internal/hardware/speaker/format.go
-+++ b/echod/internal/hardware/speaker/format.go
-@@ -6,8 +6,21 @@ package speaker
- // the output moves between them (Run).
- type cardFormat struct {
- 	rate, bits int
--	open       []kctl
-+	// channels overrides the two-channel layout on a board whose card takes more (the Echo Studio's
-+	// five drivers on six channels). Zero is Channels.
-+	channels int
-+	open     []kctl
- }
- 
- // same is whether g opens the device as f does, so that a change of output needs no new stream.
--func (f cardFormat) same(g cardFormat) bool { return f.rate == g.rate && f.bits == g.bits }
-+func (f cardFormat) same(g cardFormat) bool {
-+	return f.rate == g.rate && f.bits == g.bits && f.channels == g.channels
-+}
-+
-+// channelsFor is the stream's channel count: f.channels when the board names one, else two.
-+func channelsFor(f cardFormat) int {
-+	if f.channels > 0 {
-+		return f.channels
-+	}
-+	return Channels
-+}
 diff --git a/echod/internal/hardware/speaker/format_default.go b/echod/internal/hardware/speaker/format_default.go
 index 781aefa5..34dc2b13 100644
 --- a/echod/internal/hardware/speaker/format_default.go
@@ -1647,24 +1652,11 @@ index a04508eb..9aa8a4cd 100644
  
  package speaker
  
-diff --git a/echod/internal/hardware/speaker/playback_alsa.go b/echod/internal/hardware/speaker/playback_alsa.go
-index 236291d5..82b1dbc0 100644
---- a/echod/internal/hardware/speaker/playback_alsa.go
-+++ b/echod/internal/hardware/speaker/playback_alsa.go
-@@ -74,7 +74,7 @@ func openStream(m *alsa.Mixer, f cardFormat) (*alsa.Playback, error) {
- 		format = alsa.FormatS24_LE
- 	}
- 	cfg := alsa.Config{
--		Channels:   Channels,
-+		Channels:   channelsFor(f),
- 		Rate:       f.rate,
- 		Format:     format,
- 		Bits:       f.bits,
 diff --git a/echod/internal/hardware/speaker/speaker.go b/echod/internal/hardware/speaker/speaker.go
-index 7039b757..4b18ebef 100644
+index 1c875966..32111221 100644
 --- a/echod/internal/hardware/speaker/speaker.go
 +++ b/echod/internal/hardware/speaker/speaker.go
-@@ -159,6 +159,10 @@ type Player struct {
+@@ -175,6 +175,10 @@ type Player struct {
  	// Mono uses the first lane; athena, which can play stereo, has a second lane and chain for its
  	// other driver, so stereo turns on and off while playing (SetStereo).
  	tuning *asp.Tuning
@@ -1675,7 +1667,7 @@ index 7039b757..4b18ebef 100644
  	// canStereo is a board with two internal drivers that can play stereo: athena. stereo is whether
  	// it does, which starts mono unless speaker.stereo is saved.
  	canStereo bool
-@@ -198,6 +202,9 @@ type Player struct {
+@@ -228,6 +232,9 @@ type Player struct {
  	tone      atomic.Value // asp.Tone
  	addonTone atomic.Value // [asp.MaxTonePeaks]asp.Peak
  	applied   asp.Tone
@@ -1685,7 +1677,7 @@ index 7039b757..4b18ebef 100644
  
  	// speaking is how many claims for words are playing (Driver.ClaimSpeech), and clearer the Clearer
  	// speech switch: with both, the write loop adds the speech shelf to the listener's own.
-@@ -413,11 +420,16 @@ func New() *Player {
+@@ -456,11 +463,16 @@ func New() *Player {
  	p.voice, p.resampling = NewResampler(config.ResampleSinc)
  	p.SetVolume(VolumeSteps)
  	p.on.Store(config.DefaultASP)
@@ -1702,7 +1694,7 @@ index 7039b757..4b18ebef 100644
  	t, err := loadDriverTuning()
  	if err != nil {
  		slog.Error("the driver tuning is not available, playing untuned", "err", err)
-@@ -1005,6 +1017,9 @@ func (p *Player) Run(ctx context.Context) error {
+@@ -1078,6 +1090,9 @@ func (p *Player) Run(ctx context.Context) error {
  		return errors.New("speaker: the playback device is not held")
  	}
  	buf := make([]byte, period*Channels*Bits/8)
@@ -1712,7 +1704,7 @@ index 7039b757..4b18ebef 100644
  	defer raiseWritePriority()()
  
  	// The order the vendor HAL uses on a route change: route with the amplifier off, let the
-@@ -1133,17 +1148,28 @@ func (p *Player) Run(ctx context.Context) error {
+@@ -1219,12 +1234,18 @@ func (p *Player) Run(ctx context.Context) error {
  		}
  		if hold {
  			clear(buf)
@@ -1724,33 +1716,36 @@ index 7039b757..4b18ebef 100644
  		}
  		spectrum.Speaker.PushStereo(buf)
  		to := buf
+ 		sinking := false
 +		if p.octave != nil {
 +			to = p.octaveBuf
 +		}
  		if s := p.sink.Load(); s != nil {
  			// The sink gets the audio; the codec keeps its pace on silence.
  			s.push(buf)
- 			to = silence
+@@ -1232,7 +1253,11 @@ func (p *Player) Run(ctx context.Context) error {
+ 			sinking = true
  		}
  		sent := to
+-		if ch := cur.chans(); ch != Channels {
 +		if p.octave != nil {
 +			// The software reference is stereo and is not used on octave, whose FPGA loopback is
 +			// the real reference; keep the pre-DSP stereo buffer if it ever is.
 +			sent = buf
-+		}
- 		if up != nil {
- 			hw = up.S16LE(to, hw[:0])
- 			to = hw
-@@ -1333,7 +1359,7 @@ func (p *Player) fill(buf []byte) {
- 	sinking := p.sink.Load() != nil
++		} else if ch := cur.chans(); ch != Channels {
+ 			// A card with a slot per driver: the sink, the spectrum and the echo reference keep the
+ 			// stereo period, the card gets the drivers.
+ 			p.spread = p.spreadDrivers(to, ch, p.driven && !sinking, p.spread[:0])
+@@ -1461,7 +1486,7 @@ func (p *Player) fill(buf []byte) {
  	out := p.Output()
  	speaker := (out == OutputSpeaker || out == OutputBoth) && !sinking
--	stereo := p.stereo.Load()
-+	stereo := p.stereo.Load() || (speaker && p.octave != nil)
+ 	// A board with a slot per driver takes left and right whole: its tweeters are a side each.
+-	stereo := p.stereo.Load() || p.slots != nil
++	stereo := p.stereo.Load() || p.slots != nil || (speaker && p.octave != nil)
  	mono := speaker && !stereo
  	mixAfter := mono && p.linked != nil
  
-@@ -1438,25 +1464,37 @@ func (p *Player) fill(buf []byte) {
+@@ -1570,35 +1595,46 @@ func (p *Player) fill(buf []byte) {
  			share = p.level[max(0, min(step, VolumeSteps))]
  		}
  		heat := int(p.heat.Load())
@@ -1761,6 +1756,10 @@ index 7039b757..4b18ebef 100644
 -		if p.linked != nil {
 -			p.linked.Volume(share)
 -			p.linked.Throttle(heat)
+-		}
+-		if p.split != nil {
+-			p.split.Volume(share)
+-			p.split.Throttle(heat)
 -		}
 -		want, _ := p.tone.Load().(asp.Tone)
 -		want.Peaks, _ = p.addonTone.Load().([asp.MaxTonePeaks]asp.Peak)
@@ -1786,6 +1785,11 @@ index 7039b757..4b18ebef 100644
 -				p.linked.SetTone(want)
 +				p.linked.Volume(share)
 +				p.linked.Throttle(heat)
+ 			}
+ 			if p.split != nil {
+-				p.split.SetTone(want)
++				p.split.Volume(share)
++				p.split.Throttle(heat)
 +			}
 +			want, _ := p.tone.Load().(asp.Tone)
 +			want.Peaks, _ = p.addonTone.Load().([asp.MaxTonePeaks]asp.Peak)
@@ -1797,13 +1801,19 @@ index 7039b757..4b18ebef 100644
 +				if p.linked != nil {
 +					p.linked.SetTone(want)
 +				}
++				if p.split != nil {
++					p.split.SetTone(want)
++				}
 +				p.applied = want
  			}
 -			p.applied = want
  		}
  	}
- 
-@@ -1534,6 +1572,15 @@ func (p *Player) fill(buf []byte) {
+-
+ 	minStep := topLimitStep()
+ 	topLimit := speaker && minStep > 0 && step >= minStep
+ 	if !speaker {
+@@ -1673,6 +1709,15 @@ func (p *Player) fill(buf []byte) {
  		binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*k)))
  	}
  	if !tuned {
@@ -1819,7 +1829,7 @@ index 7039b757..4b18ebef 100644
  		if (topLimit && drain) || !p.topLim.idle() {
  			p.topLim.processS16Stereo(buf, topLimit)
  		}
-@@ -1544,6 +1591,48 @@ func (p *Player) fill(buf []byte) {
+@@ -1683,6 +1728,48 @@ func (p *Player) fill(buf []byte) {
  	// about what is playing.
  	stale := p.stale.Swap(false)
  
@@ -1868,14 +1878,17 @@ index 7039b757..4b18ebef 100644
  	// Without a curve of its own, the volume attenuates what the tuning produced: the compressor
  	// then works on full-scale music at every volume. Each driver has independent limiter state;
  	// in mono the second chain, where there is one, waits, and is reset when stereo comes back.
-@@ -1773,12 +1862,17 @@ func (p *Player) SetStereo(on bool) bool {
+@@ -1927,12 +2014,20 @@ func (p *Player) SetStereo(on bool) bool {
  	return on
  }
  
 -// hasTuning is whether the tuning loaded: per lane, or linked over both.
--func (p *Player) hasTuning() bool { return len(p.chains) > 0 || p.linked != nil }
-+// hasTuning is whether the tuning loaded: per lane, linked over both, or the octave five-driver chain.
-+func (p *Player) hasTuning() bool { return len(p.chains) > 0 || p.linked != nil || p.octave != nil }
+-func (p *Player) hasTuning() bool { return len(p.chains) > 0 || p.linked != nil || p.split != nil }
++// hasTuning is whether the tuning loaded: per lane, linked over both, split across drivers, or the
++// octave five-driver chain.
++func (p *Player) hasTuning() bool {
++	return len(p.chains) > 0 || p.linked != nil || p.split != nil || p.octave != nil
++}
  
  // SetASP turns the driver tuning on or off and reports what it settled on, which is off on a device
 -// whose tuning never loaded.
@@ -1889,7 +1902,7 @@ index 7039b757..4b18ebef 100644
  	on = on && p.hasTuning()
  	if on && !p.on.Load() {
  		p.stale.Store(true)
-@@ -1791,6 +1885,19 @@ func (p *Player) SetASP(on bool) bool {
+@@ -1945,6 +2040,19 @@ func (p *Player) SetASP(on bool) bool {
  // nothing on a device playing untuned — there is no chain to put it in.
  func (p *Player) SetTone(t asp.Tone) { p.tone.Store(t) }
  
@@ -1930,28 +1943,28 @@ index 75bfdfd0..45956c51 100644
  package speaker
  
 diff --git a/echod/internal/layout/device_dot.go b/echod/internal/layout/device_dot.go
-index 404c9f40..c1cc27de 100644
+index 2469513c..d73f0e24 100644
 --- a/echod/internal/layout/device_dot.go
 +++ b/echod/internal/layout/device_dot.go
-@@ -76,6 +76,7 @@ const (
- 	boardRadar   = "radar"
+@@ -82,6 +82,7 @@ const (
  	boardDonut   = "donut"
  	boardCupcake = "cupcake"
+ 	boardCrumpet = "crumpet"
 +	boardOctave  = "octave"
  
  	// deviceTypePath is the factory's product id, which Amazon's kernel serves from idme on Fire OS and
  	// on the Linux image alike. It can end in a NUL.
-@@ -85,6 +86,7 @@ const (
- 	radarTypeID   = "A7WXQPH584YP"
+@@ -92,6 +93,7 @@ const (
  	donutTypeID   = "A32DOYMUN6DTXA"
  	cupcakeTypeID = "A1JJ0KFC4ZPNJ3"
+ 	crumpetTypeID = "A1RABVCI4QCIKC"
 +	octaveTypeID  = "A3RBAYBE7VM004"
  )
  
  // Radar is whether this is the Echo 2nd gen.
-@@ -98,6 +100,10 @@ func Donut() bool { return Board == boardDonut || Board == boardCupcake }
- // one LED in place of the ring and no volume keys.
- func Cupcake() bool { return Board == boardCupcake }
+@@ -109,6 +111,10 @@ func Cupcake() bool { return Board == boardCupcake }
+ // Crumpet is whether this is the Echo Dot 3rd gen's 2019 refresh: the Dot 3's hardware on NAND.
+ func Crumpet() bool { return Board == boardCrumpet }
  
 +// Octave is whether this is the Echo Studio (1st gen): MT8516 with Amazon's 4.4 kernel, a
 +// seven-microphone FPGA capture path and an LP5036 ring.
@@ -1960,16 +1973,16 @@ index 404c9f40..c1cc27de 100644
  func boardInfo(board string) (string, string, string) {
  	switch board {
  	case boardRadar:
-@@ -106,6 +112,8 @@ func boardInfo(board string) (string, string, string) {
- 		return boardDonut, "Echo Dot 3 (donut)", "Echo Dot"
- 	case boardCupcake:
+@@ -119,6 +125,8 @@ func boardInfo(board string) (string, string, string) {
  		return boardCupcake, "Echo Input (cupcake)", "Echo Input"
+ 	case boardCrumpet:
+ 		return boardCrumpet, "Echo Dot 3 2019 (crumpet)", "Echo Dot"
 +	case boardOctave:
 +		return boardOctave, "Echo Studio (octave)", "Echo Studio"
  	}
  	return boardBiscuit, "Echo Dot 2 (biscuit)", "Echo Dot"
  }
-@@ -114,6 +122,10 @@ func boardInfo(board string) (string, string, string) {
+@@ -127,6 +135,10 @@ func boardInfo(board string) (string, string, string) {
  // says nothing we know. A board neither names is run as a Dot, which is what this build was before it
  // knew another, and BoardDoubt says so for boot.Run to log.
  func detectBoard() string {
@@ -1980,19 +1993,19 @@ index 404c9f40..c1cc27de 100644
  	// Amazon's kernels have /proc/idme; Linux 6.1 (the Echo 2nd gen's, from LibreEcho) has the same fields
  	// only in the device tree the bootloader hands it, which readIDME reads too.
  	typeID, err := readIDME("device_type_id", os.ReadFile)
-@@ -157,6 +169,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
- 		return boardDonut, true
- 	case cupcakeTypeID:
+@@ -172,6 +184,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
  		return boardCupcake, true
+ 	case crumpetTypeID:
+ 		return boardCrumpet, true
 +	case octaveTypeID:
 +		return boardOctave, true
  	}
  	switch name, _, _ := strings.Cut(cleanID(product), "_"); name {
  	case boardRadar:
-@@ -167,6 +181,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
- 		return boardDonut, true
- 	case boardCupcake:
+@@ -184,6 +198,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
  		return boardCupcake, true
+ 	case boardCrumpet:
+ 		return boardCrumpet, true
 +	case boardOctave:
 +		return boardOctave, true
  	}
@@ -2010,26 +2023,6 @@ index 00000000..20687079
 +
 +// Octave is false on builds that do not carry the Echo Studio board.
 +func Octave() bool { return false }
-diff --git a/echod/internal/lib/alsa/mixer.go b/echod/internal/lib/alsa/mixer.go
-index 1e79278f..b1d2e7ed 100644
---- a/echod/internal/lib/alsa/mixer.go
-+++ b/echod/internal/lib/alsa/mixer.go
-@@ -322,6 +322,15 @@ func (m *Mixer) SetEnum(name, item string) error {
- 	if err != nil {
- 		return err
- 	}
-+	if c.Type == TypeBoolean {
-+		switch strings.ToLower(strings.TrimSpace(item)) {
-+		case "on", "1", "true":
-+			return m.Set(c, 1)
-+		case "off", "0", "false":
-+			return m.Set(c, 0)
-+		}
-+		return fmt.Errorf("alsa: %q is boolean, not an enum", name)
-+	}
- 	if c.Type != TypeEnumerated {
- 		return fmt.Errorf("alsa: %q is not an enumerated control", name)
- 	}
 diff --git a/echod/internal/lib/asp/alex.go b/echod/internal/lib/asp/alex.go
 new file mode 100644
 index 00000000..4fd76e00

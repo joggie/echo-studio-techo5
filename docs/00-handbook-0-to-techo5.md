@@ -139,7 +139,7 @@ git -C "$KAERU" checkout 7e114d76bab9e36dbbceb34071b2b0b3dcd5c85c
 
 git clone https://github.com/HuskerMinion/techo5 "$TECHO5"
 git clone https://github.com/HuskerMinion/techo5-dot "$TECHO5_DOT"
-# Tested revisions: techo5 5dda64a0, techo5-dot c57846e. Newer commits may
+# Tested revisions: techo5 81925b6e, techo5-dot c57846e. Newer commits may
 # need small patch/API adjustments; record what you use.
 
 python3 "$TECHO5/tools/fetch-inputs.py" --device dot --dot "$TECHO5_DOT" --out "$TECHO5_DOT/inputs"
