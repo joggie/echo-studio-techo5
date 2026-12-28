@@ -1,14 +1,15 @@
-# Untethered (koboreru) route: experimental handbook
+# Untethered (koboreru) route: donor preloader required
 
 > **Independent research project. Not affiliated with, sponsored by, or
 > endorsed by Amazon, firebreak, kamakiri, kaeru, or TECHO5.**
 >
-> **Tethered or experimental untethered.** The default port in this repository
+> **Tethered or donor-preloader untethered.** The default port in this repository
 > stays tethered: you need the host chainloader at every power-on. This page
 > covers the optional untethered route, which cold-boots to techo5 with no host
-> or kamakiri once a vulnerable pre-2023 preloader is in `boot0`. We developed
-> and validated it on one BROM-open unit. It is reversible with a verified
-> backup, but nobody has independently reproduced it yet.
+> or kamakiri once a vulnerable pre-2023 preloader is in `boot0`. The chain
+> itself has been validated on one BROM-open unit, including repeated clean cold
+> boots. It is reversible with a verified backup; the donor pre-2023 preloader
+> remains a hard prerequisite and nobody has independently reproduced it yet.
 >
 > **BROM-open early manufacture units only.** Tested on an early-production
 > Echo Studio 1st gen (`octave`, MT8516/MT8167B) with a reachable BootROM

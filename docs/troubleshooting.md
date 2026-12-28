@@ -1,6 +1,6 @@
 # Troubleshooting
 
-> **Independent research / tethered or experimental untethered / BROM-open
+> **Independent research / tethered, or untethered with a donor preloader / BROM-open
 > early units only / brick risk / no warranty.** When you ask for help, scrub
 > logs first: no serials, device type IDs, Wi-Fi SSID/PSK, HA PSKs or entry
 > IDs, MAC addresses, private IPs, private paths, donor preloader/TEE or images.
@@ -269,7 +269,7 @@ rather than guessing.
   SHA256 after writing. Slot A partitions are only written if explicitly
   named.
 * `octave_restore_untethered.py` restores the four areas changed by the
-  optional experimental untethered route (`tee1`, `expdb`, `lk_b`, `boot0`)
+  optional donor-preloader untethered route (`tee1`, `expdb`, `lk_b`, `boot0`)
   from your verified backup (or `--lk-image` for the tethered kaeru `lk_b`),
   with readback checks. It never writes RPMB; `--check-ar-only` only reads and
   prints RPMB block 0. Run it before `octave_restore_stock.py` if you used the
@@ -309,7 +309,7 @@ rather than guessing.
 
 ## 13. Untethered route issues
 
-The optional experimental untethered route is documented in
+The optional donor-preloader untethered route is documented in
 `docs/untethered.md`. It needs your own genuine pre-2023 octave preloader with
 `check_part_overlapped` intact and a matching old TEE image. The repo does not
 host either.

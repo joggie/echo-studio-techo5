@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the experimental untethered (koboreru) boot chain on an Echo Studio
+"""Install the donor-preloader untethered (koboreru) boot chain on an Echo Studio
 (octave) through BootROM + kamakiri stage2, with full readback verification.
 
 You need your own genuine pre-2023 octave preloader with the old

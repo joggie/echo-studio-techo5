@@ -1,6 +1,6 @@
 # Echo Studio 1st gen (`octave`) hardware
 
-> **Independent research / tethered or experimental untethered / BROM-open
+> **Independent research / tethered, or untethered with a donor preloader / BROM-open
 > early units only / brick risk / no warranty / no Amazon firmware shipped.**
 > The hardware facts below come from the stock device trees in the author's own
 > backup, Amazon's public GPL kernel source, and read-only probing. No

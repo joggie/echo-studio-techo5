@@ -4,11 +4,11 @@
 > endorsed by Amazon, firebreak, kamakiri, kaeru, TECHO5, or their
 > contributors.
 >
-> **Tethered by default, with an optional experimental untethered route.**
+> **Tethered by default, with an optional untethered route that requires a donor preloader.**
 > Every power-on of the default port needs a host running the tethered
 > chainloader (`tools/octave_tethered_boot.py`) and the physical Action-button
-> gesture (or an equivalent dongle). There is also an optional experimental
-> untethered route that cold-boots to techo5 with no host. It only works if
+> gesture (or an equivalent dongle). There is also an optional untethered
+> route that needs a donor preloader and cold-boots to techo5 with no host. It only works if
 > you supply your own genuine **pre-2023 octave preloader with
 > `check_part_overlapped` intact**; this repository does not host one. Slot A
 > stays stock Fire OS, and techo5 runs from slot B with a persistent store on
@@ -47,7 +47,7 @@ kernel + armv7 Alpine userland) running the TECHO5 `echod` voice satellite,
 with Home Assistant ESPHome native API, Wi-Fi from the unit's own saved
 network, the 24-module LED ring, 7-microphone FPGA array, and safe low-volume
 CS42526 speaker playback. The repository also documents an **optional
-experimental untethered route** in `docs/untethered.md`. It needs your own
+donor-preloader untethered route** in `docs/untethered.md`. It needs your own
 vulnerable pre-2023 preloader and does not ship as a prebuilt image.
 
 Layout of the default tethered port (the optional untethered route changes
@@ -71,7 +71,7 @@ loads `lk_b`/TEE/ATF -> kaeru fastboot `continue` -> `boot_b` kernel/ramdisk
 -> store slot -> techo5. Nothing in flash is patched by the tethered chain;
 the preloader trust bypass exists in SRAM for that boot only.
 
-**Optional experimental untethered route:** if you supply a genuine pre-2023
+**Optional untethered route (donor preloader required):** if you supply a genuine pre-2023
 octave preloader (`check_part_overlapped` intact), this route writes it to
 `boot0`, a crafted TEE image to `tee1`, a kaeru image to `expdb`, and your stock
 signed LK back to `lk_b`. The donor preloader then cold-boots through the
@@ -120,8 +120,8 @@ start, since you would be the first to follow these exact notes end to end, with
 all the brick risk that carries. If you get through it, please report back what
 you had to change so this can become a tested recipe.
 
-The optional experimental untethered route in `docs/untethered.md` has the
-same one-unit caveat. We validated it on the same BROM-open unit with one
+The optional untethered route in `docs/untethered.md` requires a donor
+pre-2023 preloader and has the same one-unit caveat. We validated it on the same BROM-open unit with one
 donor pre-2023 preloader. It is reversible with a verified backup, and nobody
 has independently reproduced it yet from the repository sources and fresh
 inputs.
@@ -138,7 +138,7 @@ docs/
   00-handbook-0-to-techo5.md   end-to-end walkthrough: stock -> tethered techo5
   hardware-octave.md           hardware, audio, LED, Wi-Fi, buttons, partitions
   boot-chain.md                BootROM/preloader/LK/TEE/kernel and tethered chain
-  untethered.md                experimental untethered method, builders, AR rules and restore
+  untethered.md                donor-preloader untethered method, builders, AR rules and restore
   revert.md                    restore slot-B/scratch + userdata to stock
   troubleshooting.md           BROM, udev, retries, rescue, Wi-Fi, audio, HA, builds
   untethered-status.md         untethered route status, donor-preloader requirement, limits
@@ -156,7 +156,7 @@ tools/                         host-side tools (see tools/README.md)
   studio_usb_probe.py          preloader USB window probe
   usb_state_watch.py           USB stage logger
   plug.py                      optional Kasa HS100 power control
-untethered/                    experimental untethered builders: payload, crafted TEE, expdb kaeru
+untethered/                    donor-preloader untethered builders: payload, crafted TEE, expdb kaeru
 kaeru-octave/                  port files/diffs for R0rt1z2/kaeru (AGPL-3.0-or-later)
 stage3/                        tethered preloader chainloader payload source (GPL-2.0-or-later)
 build/                         boot image/rootfs builder, echod patch, rootfs overlay, rescue init
@@ -186,7 +186,7 @@ Read `docs/00-handbook-0-to-techo5.md` before touching the device. In short:
    hash on device, then tethered boot into techo5 (`--boot-techo5`).
 7. Adopt the device in Home Assistant; keep the persistent PSK on userdata
    private. Revert with `docs/revert.md`.
-8. **Optional experimental untethered conversion:** only if you have your own
+8. **Optional donor-preloader untethered conversion:** only if you have your own
    genuine pre-2023 octave preloader (`check_part_overlapped` intact) and a
    matching old TEE image. Follow `docs/untethered.md` to build the payload,
    crafted TEE and expdb kaeru image, check RPMB read-only, and write
@@ -228,8 +228,7 @@ Never commit `$WORK`, `$BACKUP`, `$HW`, `$BUILD` or logs.
 
 ## Key limitations
 
-* **Default tethered; untethered is experimental and needs your own pre-2023
-  preloader.** Every power-on of the default port needs the host and the
+* **Default tethered; untethered needs your own pre-2023 donor preloader.** Every power-on of the default port needs the host and the
   Action-button gesture. The optional untethered route (`docs/untethered.md`)
   can boot straight to techo5 only if you supply a genuine pre-2023 octave
   preloader (`check_part_overlapped` intact). The repo does not host one. We

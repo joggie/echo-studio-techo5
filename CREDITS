@@ -2,7 +2,7 @@ CREDITS
 =======
 
 Independent research on the Echo Studio 1st gen (octave) tethered techo5
-port, plus an optional experimental untethered (koboreru) route documented in
+port, plus an optional donor-preloader untethered (koboreru) route documented in
 docs/untethered.md. Not affiliated with, sponsored by, or endorsed by any of
 the projects or companies listed below.
 
@@ -64,5 +64,5 @@ included.
 Acknowledgements
 ----------------
 Thanks to davidwatters for sharing the pre-2021 Echo Studio eMMC dump that
-made the experimental untethered route validation possible. No part of that
+made the donor-preloader untethered route validation possible. No part of that
 dump is included in this repository; users still supply their own inputs.

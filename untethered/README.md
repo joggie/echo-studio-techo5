@@ -1,6 +1,6 @@
-# `untethered/`: builders for the experimental untethered (koboreru) route
+# `untethered/`: builders for the donor-preloader untethered (koboreru) route
 
-> **Independent research / tethered or experimental untethered / BROM-open
+> **Independent research / tethered, or untethered with a donor preloader / BROM-open
 > early units only / brick risk / no warranty / no Amazon firmware shipped.**
 >
 > **Anti-rollback warning:** the RPMB version counters are a one-way door. Do

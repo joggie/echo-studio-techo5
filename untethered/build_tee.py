@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the crafted TEE image used by the experimental untethered route.
+"""Build the crafted TEE image used by the donor-preloader untethered route.
 
 It takes a donor octave TEE image (the ``tee1`` partition image with ``atf``
 and ``tee`` sub-images) and a locally built preloader payload. It writes a new

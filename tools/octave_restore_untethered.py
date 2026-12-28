@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restore the four areas changed by the experimental untethered (koboreru)
+"""Restore the four areas changed by the donor-preloader untethered (koboreru)
 route on an Echo Studio (octave), using your own verified full backup, through
 BootROM + kamakiri stage2 with full readback SHA256 checks.
 

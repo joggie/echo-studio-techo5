@@ -1,8 +1,8 @@
 # `kaeru-octave/`: Echo Studio (octave) port for kaeru
 
-> **Independent research / tethered or experimental untethered / BROM-open early units only / brick risk / no warranty.**
+> **Independent research / tethered, or untethered with a donor preloader / BROM-open early units only / brick risk / no warranty.**
 > The default tethered layout puts the patched LK in `lk_b` (never `lk_a`). The optional
-> experimental untethered route writes an `expdb` kaeru image and needs your own
+> donor-preloader untethered route writes an `expdb` kaeru image and needs your own
 > vulnerable pre-2023 preloader; see `../docs/untethered.md`. The tethered route never
 > touches `boot0`/`boot1`, and every write has to be readback-verified against a verified
 > backup. RPMB anti-rollback counters only go up; never write RPMB.
@@ -90,7 +90,7 @@ Notes:
   `mt8516-octave.h`/`octave_defconfig` must be re-derived and re-validated before writing
   anything.
 
-## Untethered (expdb) build (optional experimental route)
+## Untethered (expdb) build (optional donor-preloader route)
 
 The optional untethered route uses a different kaeru image layout from the tethered
 port. Apply `patches/untethered-expdb.diff` on top of the port files above (fresh

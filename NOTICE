@@ -48,7 +48,7 @@ Component licenses and attribution
 2. kaeru-octave/
    Port files and patches for R0rt1z2/kaeru (https://github.com/R0rt1z2/kaeru),
    tested at commit 7e114d76bab9e36dbbceb34071b2b0b3dcd5c85c, including the
-   optional experimental untethered expdb patch
+   optional donor-preloader untethered expdb patch
    (patches/untethered-expdb.diff; partition name change and GPIO42 stock
    Action-key fastboot-trigger fix).
    Upstream copyright (c) 2023-2026 KAERU Labs, S.L.; developed by Roger Ortiz

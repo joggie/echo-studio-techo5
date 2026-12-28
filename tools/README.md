@@ -1,9 +1,9 @@
 # `tools/`: host-side tools
 
-> **Independent research / tethered or experimental untethered / BROM-open early units only / brick risk / no warranty.**
+> **Independent research / tethered, or untethered with a donor preloader / BROM-open early units only / brick risk / no warranty.**
 > These tools work on **your own** Echo Studio and **your own** verified backup. The
 > default tethered tools never write `boot0`/`boot1`/preloader, slot A (`lk_a`, `boot_a`,
-> `system_a`), `tee*`, `persist`, `kb`/`dkb` or `cache`. The optional experimental
+> `system_a`), `tee*`, `persist`, `kb`/`dkb` or `cache`. The optional donor-preloader
 > untethered tools (`octave_write_untethered.py`, `octave_restore_untethered.py`) only
 > write the four documented areas `tee1`, `expdb`, `lk_b` and `boot0` (your own donor
 > preloader). They need your own vulnerable pre-2023 preloader and matching old TEE image
@@ -24,7 +24,7 @@ hardcoding your IPs or paths.
 | `octave_verify_backup.py` | checks every backup file and boot area against `manifest.json`; must end `BACKUP_SET_VERIFIED_OK` |
 | `octave_tethered_boot.py` | tethered chainloader: kamakiri stage1 -> `stage3.bin` -> stock preloader with surgical RSA-check bypass -> fastboot -> optional `--boot-techo5` retry loop watching for the `Echo Studio Linux` USB console |
 | `octave_write_techo5.py` | writes only `misc expdb swdl boot_b lk_b` through BootROM + kamakiri stage2 with full readback SHA256 verification; generates BCB slot B active and pads images |
-| `octave_write_untethered.py` | optional experimental untethered route: writes `tee1`, `expdb`, stock `lk_b` (checked against your backup) and donor `boot0` with full readback verification. Reads RPMB block 0 read-only and stops unless `--ar-versions` matches the stored PL/TEE/LK exactly. Needs your own pre-2023 preloader and donor TEE (not shipped) plus locally built images; see `docs/untethered.md` |
+| `octave_write_untethered.py` | optional donor-preloader untethered route: writes `tee1`, `expdb`, stock `lk_b` (checked against your backup) and donor `boot0` with full readback verification. Reads RPMB block 0 read-only and stops unless `--ar-versions` matches the stored PL/TEE/LK exactly. Needs your own pre-2023 preloader and donor TEE (not shipped) plus locally built images; see `docs/untethered.md` |
 | `octave_restore_untethered.py` | restores `tee1`, `expdb`, `lk_b` and `boot0` from your verified backup (or `--lk-image` for the tethered kaeru `lk_b`), with full readback verification. Never writes RPMB. `--check-ar-only` only reads and prints RPMB block 0 |
 | `octave_deploy_store.py` | from the rescue shell over USB ACM or keys-only SSH (`--transport ssh`, optionally `--enter-rescue` using `slotctl rescue` and the smart plug) + network: uploads the rootfs tar + checksums on firewall-permitted ports, unpacks the chosen slot (default `a`), verifies every file, creates store markers, adopts Wi-Fi/FPGA firmware, copies wake models, unmounts `/data` |
 | `octave_ssh.py` | minimal stdlib SSH transport shared by the deploy and smoke-test tools |

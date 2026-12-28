@@ -1,15 +1,15 @@
 # Untethered status
 
-> **Independent research / tethered or experimental untethered / BROM-open
+> **Independent research / tethered, or untethered with a donor preloader / BROM-open
 > early units only / brick risk / no warranty / no Amazon firmware shipped.**
 >
 > **Anti-rollback warning:** RPMB version counters are a one-way door. Never
 > write RPMB; a bad write can permanently brick the unit. See
 > `untethered.md` §2.
 
-## Status: experimental untethered route, validated on one unit
+## Status: optional untethered route, donor preloader required, validated on one unit
 
-This release documents an **optional experimental untethered route** alongside
+This release documents an **optional untethered route (donor preloader required)** alongside
 the default tethered port. On the original BROM-open unit, with a genuine
 pre-2023 octave preloader the author supplied locally, the chain cold-boots
 from power-on to techo5 with no host, no kamakiri and no USB handshake. The
@@ -18,8 +18,10 @@ preloader, TEE, LK or prebuilt image ships here.**
 
 Where things stand:
 
-* **Validated on one unit.** Nobody has yet reproduced it from this repository
-  plus fresh inputs on another device.
+* **Validated on one unit, including repeated clean cold boots.** The mechanism
+  itself is proven on the original BROM-open unit; nobody has yet reproduced it
+  from this repository plus fresh inputs on another device, and the donor
+  pre-2023 preloader remains a hard prerequisite.
 * **Reversible with a verified full backup.** The route changes four areas
   (`boot0`, `tee1`, `expdb`, `lk_b`), and
   `tools/octave_restore_untethered.py` restores them with readback
@@ -110,7 +112,7 @@ GET_TARGET_CONFIG  = 0x000000e5   (low 3 bits = 0b101)
 
 ## Ways to get untethered operation
 
-1. **Use the experimental route here** with your own pre-2023 preloader and
+1. **Use the donor-preloader route here** with your own pre-2023 preloader and
    matching old TEE image, as described in `docs/untethered.md`. You need a
    verified full backup, a tested restore path and careful anti-rollback
    checks. The repository ships builders and docs, not a prebuilt unlock.
@@ -154,7 +156,7 @@ GET_TARGET_CONFIG  = 0x000000e5   (low 3 bits = 0b101)
 * On the default tethered route, do not write `boot0`/`boot1`/preloader, slot A
   (`lk_a`, `boot_a`, `system_a`), `tee1`/`tee2`, `persist`, `kb`/`dkb` or
   `cache`.
-* On the experimental untethered route, write only the four documented areas
+* On the donor-preloader untethered route, write only the four documented areas
   (`boot0`, `tee1`, `expdb`, `lk_b`) through the readback-verified tool. Never
   write `lk_a`/`boot_a`/`system_a`, `tee2`, `persist`, `kb`/`dkb`, `cache`,
   `userdata` from this route, or RPMB. Keep `boot_b`, `misc` and the store from

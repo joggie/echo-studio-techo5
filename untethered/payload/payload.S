@@ -1,5 +1,5 @@
 /*
- * Preloader payload for the experimental octave untethered (koboreru) route.
+ * Preloader payload for the donor-preloader octave untethered (koboreru) route.
  *
  * The overwritten block-device read method pointer calls this after the
  * crafted TEE subimage copy has overwritten low SRAM. It:

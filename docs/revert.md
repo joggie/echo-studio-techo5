@@ -1,12 +1,12 @@
 # Revert Echo Studio (`octave`) to stock Fire OS
 
-> **Independent research / tethered or experimental untethered / brick risk /
+> **Independent research / tethered, or untethered with a donor preloader / brick risk /
 > no warranty.**
 > Reverting uses **your own verified backup**. Never delete or move your
 > backups; keep a second offline copy. For the default tethered port, this
 > procedure never writes slot A (`lk_a`, `boot_a`, `system_a`),
 > `boot0`/`boot1`/preloader, `tee1`/`tee2`, `persist`, `kb`/`dkb` or `cache`.
-> If you used the optional experimental untethered route
+> If you used the optional donor-preloader untethered route
 > (`docs/untethered.md`), it wrote `boot0`, `tee1`, `expdb` and `lk_b`. Restore
 > those four first with `tools/octave_restore_untethered.py` (see below) as
 > part of this revert. Never write RPMB; RPMB anti-rollback counters only go
@@ -26,7 +26,7 @@ rewriting.
 
 ### Before the stock revert: undo the optional untethered route
 
-If the unit went through the experimental untethered route, its flash differs
+If the unit went through the donor-preloader untethered route, its flash differs
 from the tethered layout in four areas: `boot0` (donor pre-2023 preloader),
 `tee1` (crafted TEE), `expdb` (kaeru expdb image) and `lk_b` (stock signed
 LK). Restore them from your own verified backup with full readback checks.

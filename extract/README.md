@@ -1,6 +1,6 @@
 # `extract/`: read-only extractors for your own backup
 
-> **Independent research / tethered or experimental untethered / BROM-open early units only / brick risk / no warranty / no Amazon firmware shipped.**
+> **Independent research / tethered, or untethered with a donor preloader / BROM-open early units only / brick risk / no warranty / no Amazon firmware shipped.**
 > This repository ships **no Amazon firmware, DTBs, backups, or key material**.
 > Everything this directory produces is derived from *your own* verified device
 > backup and stays private on your machine.

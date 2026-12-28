@@ -9,7 +9,7 @@ please read the safety and hygiene rules first.
 In scope:
 
 * octave-specific port glue for TECHO5/techo5-dot, echod, kaeru-octave, the
-  tethered stage3 payload, the experimental untethered builders/payload/docs,
+  tethered stage3 payload, the donor-preloader untethered builders/payload/docs,
   host tools, builders and documentation,
 * bug fixes and clarity improvements in the extractors, backup/restore/write
   tools, and hardware / boot-chain / untethered documentation,
@@ -22,14 +22,14 @@ Out of scope:
   DTBs/DTS, bootloader/TEE/kernel binaries, key material, or third-party
   project trees (kamakiri, kaeru upstream, firebreak, techo5/techo5-dot,
   Alpine packages, wake-word models),
-* untethered bypass instructions outside the documented experimental route in
+* untethered bypass instructions outside the documented donor-preloader route in
   `docs/untethered.md`, or anything that relies on a hosted donor preloader,
   donor TEE image, donor dump or prebuilt crafted image. The repository hosts
   none; users supply their own inputs.
 * instructions or tooling that writes slot A (`lk_a`, `boot_a`, `system_a`),
   `boot0`/`boot1`, the preloader, `tee*`, `persist`, `kb`/`dkb` or `cache` on
   the default tethered route, or that writes RPMB on either route. The explicit
-  experimental untethered route may write only the four documented areas
+  donor-preloader untethered route may write only the four documented areas
   (`boot0` with the user's donor preloader, `tee1`, `expdb`, `lk_b`) through
   readback-verified tooling.
 

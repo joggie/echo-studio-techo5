@@ -1,6 +1,6 @@
 # `build/`: boot image, rootfs and echod glue
 
-> **Independent research / tethered or experimental untethered / BROM-open early units only / brick risk / no warranty / no Amazon firmware shipped.**
+> **Independent research / tethered, or untethered with a donor preloader / BROM-open early units only / brick risk / no warranty / no Amazon firmware shipped.**
 > The builder reads your own verified backup and your own extracted hardware inputs; nothing
 > here bundles Amazon bytes or device secrets.
 

@@ -1,6 +1,6 @@
 # `stage3/`: tethered BootROM chainloader payload
 
-> **Independent research / tethered or experimental untethered (this part stays on the tethered side) / BROM-open early units only / brick risk / no warranty / no Amazon firmware shipped.**
+> **Independent research / tethered, or untethered with a donor preloader (this part stays on the tethered side) / BROM-open early units only / brick risk / no warranty / no Amazon firmware shipped.**
 > This is not a self-boot solution: the payload is loaded from the host into SRAM on every
 > power-on, and flash is not modified by this chain.
 

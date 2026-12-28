@@ -3,10 +3,10 @@
 > **Independent research project. Not affiliated with, sponsored by, or
 > endorsed by Amazon, firebreak, kamakiri, kaeru, or TECHO5.**
 >
-> **Tethered by default, with an optional experimental untethered route.**
+> **Tethered by default, with an optional donor-preloader untethered route.**
 > Every power-on of this handbook's default port needs the host chainloader
 > and the physical Action-button gesture (or a dongle). There is also an
-> optional experimental untethered route in `docs/untethered.md`. It needs a
+> optional donor-preloader untethered route in `docs/untethered.md`. It needs a
 > genuine **pre-2023 octave preloader with `check_part_overlapped` intact**
 > that you supply yourself; the repository does not host one.
 >
@@ -53,7 +53,7 @@ Proceed only if all of these are true:
   interrupted, do not panic; power-cycle and re-verify from your backup.
 * You understand that by default the device will not boot into techo5 on its
   own, so you need the tethered host chain at every power-on. There is an
-  optional experimental untethered route (`docs/untethered.md`), but it needs
+  optional donor-preloader untethered route (`docs/untethered.md`), but it needs
   your own genuine pre-2023 octave preloader with `check_part_overlapped`
   intact (not hosted in this repository). It has been validated on one unit
   only, and the anti-rollback/RPMB rules must be followed. See
@@ -532,7 +532,7 @@ Keep `$BACKUP` and its second offline copy intact. Never commit `$WORK`,
 
 ---
 
-## 13. Optional experimental untethered route
+## 13. Optional donor-preloader untethered route
 
 The steps above produce the default tethered setup. This optional extension
 cold-boots from power-on to the same slot-B techo5 with no host or dongle, but

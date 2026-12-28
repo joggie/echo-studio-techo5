@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the expdb kaeru LK image for the experimental untethered route.
+# Build the expdb kaeru LK image for the donor-preloader untethered route.
 #
 # Run this on a fresh checkout of R0rt1z2/kaeru at the tested commit
 # 7e114d76bab9e36dbbceb34071b2b0b3dcd5c85c. It applies the normal octave port
