@@ -37,6 +37,18 @@ index 00000000..92119050
 +package all
 +
 +var buildMissing []string
+diff --git a/echod/internal/config/config.go b/echod/internal/config/config.go
+index a130d5fc..10103009 100644
+--- a/echod/internal/config/config.go
++++ b/echod/internal/config/config.go
+@@ -80,6 +80,7 @@ func Defaults() Config {
+ 		Bluetooth:  defaultBluetooth(),
+ 		Diag:       defaultDiag(),
+ 		Media:      defaultMedia(),
++		Streaming:  defaultStreaming(),
+ 		Sendspin:   defaultSendspin(),
+ 		Screen:     defaultScreen(),
+ 		Home:       defaultHome(),
 diff --git a/echod/internal/config/speaker.go b/echod/internal/config/speaker.go
 index 14855904..b2a5f689 100644
 --- a/echod/internal/config/speaker.go
@@ -64,10 +76,31 @@ index 14855904..b2a5f689 100644
  	return w.st.Update(func(c *Config) { c.Speaker.NoBluetoothVolume = v })
  }
 diff --git a/echod/internal/config/streaming.go b/echod/internal/config/streaming.go
-index 37d6e782..ce3479d8 100644
+index 37d6e782..0f71bba4 100644
 --- a/echod/internal/config/streaming.go
 +++ b/echod/internal/config/streaming.go
-@@ -33,6 +33,11 @@ type Streaming struct {
+@@ -1,5 +1,7 @@
+ package config
+ 
++import "github.com/HuskerMinion/techo5/echod/internal/layout"
++
+ // Streaming is the device as a speaker other apps play to (feature/streaming): AirPlay from an
+ // iPhone, iPad or Mac, and Spotify Connect from the Spotify app. Both are off on a new device: each
+ // runs a program that listens on the network while it is on.
+@@ -13,9 +15,9 @@ type Streaming struct {
+ 	AirPlayClassic bool `json:"airplay_classic,omitempty"`
+ 
+ 	// AirPlaySetsVolume makes an iPhone's AirPlay volume slider the device's volume (feature/streaming,
+-	// AirPlay sets the volume, #312). Off, as it comes: the slider only scales the stream inside
+-	// shairport-sync, the device's own volume staying where it is, so nothing changes for a device
+-	// that has AirPlay already.
++	// AirPlay sets the volume, #312). On octave it defaults on: the Echo Studio's two-volume
++	// arrangement left AirPlay much quieter than the voice path at the same device volume. Other
++	// boards keep it off, as it comes: the slider only scales the stream inside shairport-sync.
+ 	AirPlaySetsVolume bool `json:"airplay_sets_volume,omitempty"`
+ 
+ 	// DLNA makes the device a DLNA renderer (feature/dlna): apps and music servers on the network send
+@@ -33,8 +35,17 @@ type Streaming struct {
  	// SpotifyNormalize evens out the loudness from song to song, as the Spotify app's own "Normalize
  	// volume" does (librespot's volume normalization). Off, as it comes.
  	SpotifyNormalize bool `json:"spotify_normalize,omitempty"`
@@ -78,8 +111,14 @@ index 37d6e782..ce3479d8 100644
 +	LineInOff bool `json:"line_in_off,omitempty"`
  }
  
++// defaultStreaming is off on other boards, except that the Echo Studio's AirPlay slider controls
++// the device's volume from the start.
++func defaultStreaming() Streaming { return Streaming{AirPlaySetsVolume: layout.Octave()} }
++
  // SpotifyBitrates are the qualities Spotify offers, in kbit/s, the first the one a new device uses.
-@@ -82,3 +87,8 @@ func (w StreamingWriter) SpotifyBitrate(v int) error {
+ var SpotifyBitrates = []int{160, 96, 320}
+ 
+@@ -82,3 +93,8 @@ func (w StreamingWriter) SpotifyBitrate(v int) error {
  func (w StreamingWriter) SpotifyNormalize(v bool) error {
  	return w.st.Update(func(c *Config) { c.Streaming.SpotifyNormalize = v })
  }
@@ -88,6 +127,59 @@ index 37d6e782..ce3479d8 100644
 +func (w StreamingWriter) LineIn(on bool) error {
 +	return w.st.Update(func(c *Config) { c.Streaming.LineInOff = !on })
 +}
+diff --git a/echod/internal/config/streaming_default_test.go b/echod/internal/config/streaming_default_test.go
+new file mode 100644
+index 00000000..03343f5e
+--- /dev/null
++++ b/echod/internal/config/streaming_default_test.go
+@@ -0,0 +1,22 @@
++package config
++
++import (
++	"testing"
++
++	"github.com/HuskerMinion/techo5/echod/internal/layout"
++)
++
++// The Studio defaults AirPlay to controlling the device's own volume, while other boards keep it off.
++func TestAirPlaySetsVolumeDefaultByBoard(t *testing.T) {
++	was := layout.Board
++	t.Cleanup(func() { layout.Board = was })
++
++	layout.Board = "octave"
++	if layout.Octave() && !Defaults().Streaming.AirPlaySetsVolume {
++		t.Error("octave defaults AirPlay set volume off")
++	}
++	layout.Board = "biscuit"
++	if Defaults().Streaming.AirPlaySetsVolume {
++		t.Error("biscuit defaults AirPlay set volume on")
++	}
++}
+diff --git a/echod/internal/feature/diag/diag.go b/echod/internal/feature/diag/diag.go
+index e532205b..59f8d610 100644
+--- a/echod/internal/feature/diag/diag.go
++++ b/echod/internal/feature/diag/diag.go
+@@ -923,8 +923,19 @@ func (d *Diag) board() {
+ 	set(d.load, one)
+ 	d.cpuUsage(r)
+ 
+-	available, _ := r.Memory()
++	available, total := r.Memory()
+ 	set(d.memory, available)
++	if available.Known {
++		var ms runtime.MemStats
++		runtime.ReadMemStats(&ms)
++		totalMB := 0
++		if total.Known {
++			totalMB = int(total.Value / 1024)
++		}
++		slog.Info("memory health", "available_mb", int(available.Value/1024), "total_mb", totalMB,
++			"go_alloc_mb", ms.Alloc>>20, "go_sys_mb", ms.Sys>>20,
++			"go_heap_objects", ms.HeapObjects, "go_gc", ms.NumGC)
++	}
+ 
+ 	d.boot(r)
+ 
 diff --git a/echod/internal/feature/firmware/source_test.go b/echod/internal/feature/firmware/source_test.go
 index f3922de8..bdac03a8 100644
 --- a/echod/internal/feature/firmware/source_test.go
@@ -2025,10 +2117,10 @@ index 00000000..20687079
 +func Octave() bool { return false }
 diff --git a/echod/internal/lib/asp/alex.go b/echod/internal/lib/asp/alex.go
 new file mode 100644
-index 00000000..4fd76e00
+index 00000000..aa6bfa5d
 --- /dev/null
 +++ b/echod/internal/lib/asp/alex.go
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,510 @@
 +package asp
 +
 +import (
@@ -2048,10 +2140,12 @@ index 00000000..4fd76e00
 +//   - a thermal compressor on all five drivers, using a two-node voice-coil/magnet thermal model
 +//     with a coil and magnet temperature ceiling.
 +//
-+// The excursion compressors and the crash limiter are disabled in the stock configs, and the
-+// nonlinear Bl(x)/Kms(x)/Le(x) driver correction is not reproduced here. The voltage and thermal
-+// stages only reduce gain, so the existing limiters, throttle and CS42526 headroom remain the
-+// backstop.
++// The excursion compressors and the crash limiter are implemented from the same config files, and a
++// bounded nonlinear loudspeaker observer (Bl(x), Kms(x), Le(x)) predicts the excursion and feeds
++// them. They are disabled in the stock Studio configs, so the enabled voltage and thermal stages are
++// what run on the unit; the observer still tracks the driver state when hw_correction is on, without
++// changing the signal except through those protection gains. The existing limiters, throttle and
++// CS42526 headroom remain the backstop.
 +//
 +// Voltage is derived from the digital sample with hw_input_scaling (full-scale volts), the way the
 +// stock module maps its input. The thermal model uses the same voltage, rvc_25 with copper's
@@ -2081,6 +2175,54 @@ index 00000000..4fd76e00
 +	EnableXPk         bool    `json:"enable_xpk_compressor"`
 +	EnableXCrash      bool    `json:"enable_x_crash_limiter"`
 +	EnableHighPassV   bool    `json:"enable_hp_v_compressor"`
++
++	// Excursion stages and the nonlinear driver model.
++	AttackXAvg      float64 `json:"attack_xavg"`
++	ReleaseXAvg     float64 `json:"release_xavg"`
++	ThresholdXAvg   float64 `json:"threshold_xavg"`
++	AttackXPk       float64 `json:"attack_xpk"`
++	ReleaseXPk      float64 `json:"release_xpk"`
++	ThresholdXPk    float64 `json:"threshold_xpk"`
++	ThresholdXCrash float64 `json:"threshold_xcrash"`
++
++	HWCorrection    bool    `json:"hw_correction"`
++	HWBlxCorrection bool    `json:"hw_blx_correction"`
++	HWKmsCorrection bool    `json:"hw_kms_correction"`
++	HWLeCorrection  bool    `json:"hw_le_correction"`
++	HWOutputScaling float64 `json:"hw_output_scaling"`
++	HWBlxOffset     float64 `json:"hw_blx_offset"`
++	HWKmsOffset     float64 `json:"hw_kms_offset"`
++	HWBlxXScaling   float64 `json:"hw_blx_x_scaling"`
++	HWKmsXScaling   float64 `json:"hw_kms_x_scaling"`
++	HWBlC1          float64 `json:"hw_bl_c1"`
++	HWBlC2          float64 `json:"hw_bl_c2"`
++	HWBlC3          float64 `json:"hw_bl_c3"`
++	HWBlC4          float64 `json:"hw_bl_c4"`
++	HWKmsScaling    float64 `json:"hw_kms_scaling"`
++	HWBl0Scaling    float64 `json:"hw_bl0scaling"`
++	HWBoxScaling    float64 `json:"hw_vbox_scaling"`
++	BlGapEffective  float64 `json:"bl_gap_effective"`
++	Le              float64 `json:"le"`
++	Rms             float64 `json:"rms"`
++	Sd              float64 `json:"sd"`
++	Vb              float64 `json:"vb"`
++	Mms             float64 `json:"mms"`
++	Kms             float64 `json:"kms"`
++	AKmsCoef        float64 `json:"akms_coef"`
++	BKmsCoef        float64 `json:"bkms_coef"`
++	CKmsCoef        float64 `json:"ckms_coef"`
++	DKmsCoef        float64 `json:"dkms_coef"`
++	XKmsMax         float64 `json:"xkms_max"`
++	XKmsMin         float64 `json:"xkms_min"`
++	XLeMax          float64 `json:"xle_max"`
++	XLeMin          float64 `json:"xle_min"`
++	ALexCoef        float64 `json:"a_lex_coef"`
++	BLexCoef        float64 `json:"b_lex_coef"`
++	CLexCoef        float64 `json:"c_lex_coef"`
++	DLexCoef        float64 `json:"d_lex_coef"`
++	BlXEffect       bool    `json:"bl_x_effect"`
++	KmsXEffect      bool    `json:"kms_x_effect"`
++	LeXEffect       bool    `json:"le_x_effect"`
 +}
 +
 +type octaveALEX struct {
@@ -2106,6 +2248,47 @@ index 00000000..4fd76e00
 +	coilTemp   float64
 +	magnetTemp float64
 +	tGain      float64
++
++	// excursion stages and nonlinear driver model
++	xAvgComp  bool
++	xPkComp   bool
++	xCrash    bool
++	xAvgAtt   float64
++	xAvgRel   float64
++	xAvgThr   float64
++	xPkAtt    float64
++	xPkRel    float64
++	xPkThr    float64
++	xCrashThr float64
++	xAvgEnv   float64
++	xPkEnv    float64
++	model     bool
++	x, v, i   float64 // displacement (m), velocity (m/s), current (A)
++	bl0       float64
++	blC       [4]float64
++	blOff     float64
++	blScal    float64
++	kms0      float64
++	akms      float64
++	bkms      float64
++	ckms      float64
++	dkms      float64
++	kmsOff    float64
++	kmsScal   float64
++	le0       float64
++	alexA     float64
++	blexB     float64
++	clexC     float64
++	dlexD     float64
++	xKmsMax   float64
++	xKmsMin   float64
++	xLeMax    float64
++	xLeMin    float64
++	blxOn     bool
++	kmsXOn    bool
++	lexOn     bool
++	mms       float64
++	rms       float64
 +}
 +
 +func onePole(ms float64) float64 {
@@ -2166,8 +2349,170 @@ index 00000000..4fd76e00
 +		}
 +		a.reset()
 +	}
-+	a.loaded = a.vComp || a.tComp
++	if cfg.EnableXAvg && cfg.ThresholdXAvg > 0 {
++		a.xAvgComp = true
++		a.xAvgThr = cfg.ThresholdXAvg
++		a.xAvgAtt = onePole(cfg.AttackXAvg)
++		a.xAvgRel = onePole(cfg.ReleaseXAvg)
++	}
++	if cfg.EnableXPk && cfg.ThresholdXPk > 0 {
++		a.xPkComp = true
++		a.xPkThr = cfg.ThresholdXPk
++		a.xPkAtt = onePole(cfg.AttackXPk)
++		a.xPkRel = onePole(cfg.ReleaseXPk)
++	}
++	if cfg.EnableXCrash && cfg.ThresholdXCrash > 0 {
++		a.xCrash = true
++		a.xCrashThr = cfg.ThresholdXCrash
++	}
++	a.blxOn = cfg.HWCorrection && cfg.HWBlxCorrection && cfg.BlXEffect
++	a.kmsXOn = cfg.HWCorrection && cfg.HWKmsCorrection && cfg.KmsXEffect
++	a.lexOn = cfg.HWCorrection && cfg.HWLeCorrection && cfg.LeXEffect
++	a.model = (cfg.HWCorrection || a.xAvgComp || a.xPkComp || a.xCrash) &&
++		cfg.BlGapEffective > 0 && cfg.Mms > 0 && cfg.Kms > 0 && cfg.Le > 0 && cfg.RVC25 > 0
++	if a.model {
++		a.bl0 = cfg.BlGapEffective
++		if cfg.HWBl0Scaling > 0 {
++			a.bl0 *= cfg.HWBl0Scaling
++		}
++		a.blC = [4]float64{cfg.HWBlC1, cfg.HWBlC2, cfg.HWBlC3, cfg.HWBlC4}
++		a.blOff, a.blScal = cfg.HWBlxOffset, cfg.HWBlxXScaling
++		a.kms0 = cfg.Kms * max(cfg.HWKmsScaling, 0.01)
++		a.akms, a.bkms, a.ckms, a.dkms = cfg.AKmsCoef, cfg.BKmsCoef, cfg.CKmsCoef, cfg.DKmsCoef
++		a.kmsOff, a.kmsScal = cfg.HWKmsOffset, cfg.HWKmsXScaling
++		a.le0 = cfg.Le
++		a.alexA, a.blexB, a.clexC, a.dlexD = cfg.ALexCoef, cfg.BLexCoef, cfg.CLexCoef, cfg.DLexCoef
++		a.xKmsMax, a.xKmsMin = cfg.XKmsMax, cfg.XKmsMin
++		a.xLeMax, a.xLeMin = cfg.XLeMax, cfg.XLeMin
++		a.mms = cfg.Mms * 1e-3
++		a.rms = cfg.Rms
++		a.hwIn = max(a.hwIn, 0.01)
++		a.xAvgAtt = max(a.xAvgAtt, onePole(1))
++		a.xAvgRel = max(a.xAvgRel, onePole(100))
++		a.xPkAtt = max(a.xPkAtt, onePole(1))
++		a.xPkRel = max(a.xPkRel, onePole(100))
++	}
++	a.loaded = a.vComp || a.tComp || a.xAvgComp || a.xPkComp || a.xCrash || a.model
 +	return a
++}
++
++// driverBl, driverKms and driverLe evaluate the config's nonlinear curves at displacement x (mm).
++// The bounds from xkms/xle are kept: a model that runs away is clamped rather than allowed to produce
++// a nonsense protection decision.
++func (a *octaveALEX) driverBl(xmm float64) float64 {
++	if !a.blxOn || a.bl0 <= 0 {
++		return a.bl0
++	}
++	xs := (xmm - a.blOff) * a.blScal
++	f := 1 + xs*(a.blC[0]+xs*(a.blC[1]+xs*(a.blC[2]+xs*a.blC[3])))
++	return a.bl0 * max(0.1, min(f, 3))
++}
++
++func (a *octaveALEX) driverKms(xmm float64) float64 {
++	if !a.kmsXOn || a.kms0 <= 0 {
++		return a.kms0
++	}
++	if a.xKmsMax > 0 && xmm > a.xKmsMax {
++		xmm = a.xKmsMax
++	}
++	if a.xKmsMin < 0 && xmm < a.xKmsMin {
++		xmm = a.xKmsMin
++	}
++	xs := (xmm - a.kmsOff) * a.kmsScal
++	f := 1 + xs*(a.akms+xs*(a.bkms+xs*(a.ckms+xs*a.dkms)))
++	return a.kms0 * max(0.1, min(f, 10))
++}
++
++func (a *octaveALEX) driverLe(xmm float64) float64 {
++	if !a.lexOn || a.le0 <= 0 {
++		return a.le0
++	}
++	if a.xLeMax > 0 && xmm > a.xLeMax {
++		xmm = a.xLeMax
++	}
++	if a.xLeMin < 0 && xmm < a.xLeMin {
++		xmm = a.xLeMin
++	}
++	xs := xmm
++	f := 1 + xs*(a.alexA+xs*(a.blexB+xs*(a.clexC+xs*a.dlexD)))
++	return a.le0 * max(0.05, min(f, 5))
++}
++
++// modelStep advances the bounded nonlinear loudspeaker observer by one sample at voltage volts.
++func (a *octaveALEX) modelStep(volts, dt float64) {
++	if !a.model {
++		return
++	}
++	xmm := a.x * 1000
++	bl := a.driverBl(xmm)
++	kms := a.driverKms(xmm) * 1000 // N/m
++	le := max(a.driverLe(xmm)*1e-3, 1e-5)
++	re := a.rvc25 * (1 + copperTempCoeff*(a.coilTemp-25))
++	if re < a.rvc25*0.25 {
++		re = a.rvc25 * 0.25
++	}
++	// Electrical and mechanical state, with a small number of substeps for stability.
++	const substeps = 2
++	h := dt / substeps
++	for range substeps {
++		di := (volts - re*a.i - bl*a.v) / le
++		dv := (bl*a.i - a.rms*a.v - kms*a.x) / a.mms
++		a.i += di * h
++		a.v += dv * h
++		a.x += a.v * h
++	}
++	if a.xKmsMax > 0 && a.x > a.xKmsMax/1000 {
++		a.x = a.xKmsMax / 1000
++		if a.v > 0 {
++			a.v = 0
++		}
++	}
++	if a.xKmsMin < 0 && a.x < a.xKmsMin/1000 {
++		a.x = a.xKmsMin / 1000
++		if a.v < 0 {
++			a.v = 0
++		}
++	}
++	if a.i > 100 {
++		a.i = 100
++	} else if a.i < -100 {
++		a.i = -100
++	}
++	if a.v > 20 {
++		a.v = 20
++	} else if a.v < -20 {
++		a.v = -20
++	}
++	xmm = math.Abs(a.x * 1000)
++	if a.xAvgComp {
++		if xmm > a.xAvgEnv {
++			a.xAvgEnv += (xmm - a.xAvgEnv) * a.xAvgAtt
++		} else {
++			a.xAvgEnv += (xmm - a.xAvgEnv) * a.xAvgRel
++		}
++	}
++	if a.xPkComp || a.xCrash {
++		if xmm > a.xPkEnv {
++			a.xPkEnv += (xmm - a.xPkEnv) * a.xPkAtt
++		} else {
++			a.xPkEnv += (xmm - a.xPkEnv) * a.xPkRel
++		}
++	}
++}
++
++// excursionGain is the combined reduction of the optional excursion and crash stages.
++func (a *octaveALEX) excursionGain() float64 {
++	g := 1.0
++	if a.xAvgComp && a.xAvgThr > 0 && a.xAvgEnv > a.xAvgThr {
++		g = math.Min(g, a.xAvgThr/a.xAvgEnv)
++	}
++	if a.xPkComp && a.xPkThr > 0 && a.xPkEnv > a.xPkThr {
++		g = math.Min(g, a.xPkThr/a.xPkEnv)
++	}
++	if a.xCrash && a.xCrashThr > 0 && a.xPkEnv > a.xCrashThr {
++		g = math.Min(g, a.xCrashThr/a.xPkEnv)
++	}
++	return g
 +}
 +
 +func loadOctaveALEX(dir, vendor string) ([OctaveDrivers]octaveALEX, []string) {
@@ -2184,8 +2529,8 @@ index 00000000..4fd76e00
 +			notes = append(notes, fmt.Sprintf("%s: ALEX channel_number %d, want %d; skipped", name, cfg.Channel, d))
 +			continue
 +		}
-+		if cfg.EnableXAvg || cfg.EnableXPk || cfg.EnableXCrash || cfg.EnableHighPassV {
-+			notes = append(notes, fmt.Sprintf("%s: ALEX excursion or high-pass compressor enabled in config, not ported", name))
++		if cfg.EnableHighPassV {
++			notes = append(notes, fmt.Sprintf("%s: ALEX high-pass voltage compressor enabled in config, not ported", name))
 +		}
 +		out[d] = newOctaveALEX(cfg)
 +	}
@@ -2199,6 +2544,8 @@ index 00000000..4fd76e00
 +		a.magnetTemp = a.ambient
 +	}
 +	a.tGain = 1
++	a.xAvgEnv, a.xPkEnv = 0, 0
++	a.x, a.v, a.i = 0, 0, 0
 +}
 +
 +// thermalGain is the conservative proportional reduction once either thermal node is above its limit.
@@ -2244,8 +2591,10 @@ index 00000000..4fd76e00
 +	}
 +	gThermal := a.thermalGain()
 +	a.tGain = gThermal
++	gExcursion := a.excursionGain()
 +	var sumSq float64
 +	hw := a.hwIn
++	dt := 1 / float64(Rate)
 +	for i, s := range x {
 +		v := float64(s) * hw
 +		v *= gThermal
@@ -2258,6 +2607,16 @@ index 00000000..4fd76e00
 +			}
 +			if a.vEnv > a.vThr {
 +				v *= a.vThr / a.vEnv
++			}
++		}
++		if gExcursion < 1 {
++			v *= gExcursion
++		}
++		if a.model {
++			a.modelStep(v, dt)
++			if g := a.excursionGain(); g < 1 {
++				gExcursion = g
++				v *= g
 +			}
 +		}
 +		sumSq += v * v
@@ -2274,10 +2633,10 @@ index 00000000..4fd76e00
 +}
 diff --git a/echod/internal/lib/asp/alex_test.go b/echod/internal/lib/asp/alex_test.go
 new file mode 100644
-index 00000000..5047900e
+index 00000000..5b9e5e37
 --- /dev/null
 +++ b/echod/internal/lib/asp/alex_test.go
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,151 @@
 +package asp
 +
 +import (
@@ -2391,12 +2750,50 @@ index 00000000..5047900e
 +		}
 +	}
 +}
++
++// The nonlinear driver model and the excursion/crash stages are configured from the same fields and
++// bounded by the xkms limits.
++func TestALEXExcursionModelIsBounded(t *testing.T) {
++	cfg := alexConfig{
++		Channel: 0, EnableXCrash: true, ThresholdXCrash: 1.0,
++		HWCorrection: true, HWBlxCorrection: true, HWKmsCorrection: true, HWLeCorrection: true,
++		HWBlxXScaling: 1, HWKmsXScaling: 1, HWKmsScaling: 1, HWBl0Scaling: 1,
++		BlGapEffective: 5.3, Mms: 31.2, Rms: 3.5, Kms: 1.37, Le: 1, RVC25: 1.93,
++		BlXEffect: true, KmsXEffect: true, LeXEffect: true,
++		HWBlC1: -0.0068, HWBlC2: 0.002, HWBlC3: 0.00016, HWBlC4: 0.000044,
++		AKmsCoef: 0.000059, BKmsCoef: 0.00018, CKmsCoef: 0.00436, DKmsCoef: 0.036,
++		ALexCoef: -1e-5, BLexCoef: 0.00017, CLexCoef: 0.0032, DLexCoef: -0.038,
++		XKmsMax: 8.41, XKmsMin: -8.41, XLeMax: -8.41, XLeMin: 8.41,
++	}
++	a := newOctaveALEX(cfg)
++	if !a.model || !a.xCrash {
++		t.Fatalf("model=%v crash=%v, want both", a.model, a.xCrash)
++	}
++	if bl := a.driverBl(0); math.Abs(bl-5.3) > 1e-9 {
++		t.Errorf("Bl(0) = %g, want 5.3", bl)
++	}
++	if bl := a.driverBl(4); bl <= 0 || bl > 20 {
++		t.Errorf("Bl(4) = %g, out of bounds", bl)
++	}
++	if k := a.driverKms(100); k <= 0 || k > 13700 {
++		t.Errorf("Kms(100 mm) = %g, not bounded", k)
++	}
++	for range 10000 {
++		a.modelStep(20, 1/48000.0)
++	}
++	if math.IsNaN(a.x) || math.IsNaN(a.v) || a.x > 8.42e-3 || a.x < -8.42e-3 {
++		t.Errorf("observer state x=%g v=%g", a.x, a.v)
++	}
++	if g := a.excursionGain(); g < 0 || g > 1 {
++		t.Errorf("excursion gain %g outside 0..1", g)
++	}
++}
 diff --git a/echod/internal/lib/asp/octave.go b/echod/internal/lib/asp/octave.go
 new file mode 100644
-index 00000000..7efd83e2
+index 00000000..44a85833
 --- /dev/null
 +++ b/echod/internal/lib/asp/octave.go
-@@ -0,0 +1,844 @@
+@@ -0,0 +1,845 @@
 +package asp
 +
 +// Octave is the Echo Studio (1st gen) playback chain: five drivers, not one. The stock
@@ -2411,9 +2808,10 @@ index 00000000..7efd83e2
 +//
 +// A plain stereo stream is run through the unit's own GlobalEQ, UserEQ, content EQ, room EQ and
 +// volume EQ, then mixed into those five feeds with the stock matrix gains, and each feed gets its
-+// own Crossover_Singleton and DEQ files plus a full-band limiter. The stock nonlinear ALEX driver
-+// protection model is not reproduced here; the full-band limiters and the conservative CS42526
-+// output level in paths_octave.go are the safety margin for this first port.
++// own Crossover_Singleton and DEQ files plus a full-band limiter. The ALEX stage runs the enabled
++// voltage and thermal compressors and carries the nonlinear Bl(x)/Kms(x)/Le(x) observer for the
++// excursion/crash stages; the stock configs leave those excursion stages off. The full-band limiters
++// and the conservative CS42526 output level in paths_octave.go remain the safety margin.
 +//
 +// The files are read from the unit's own store, never shipped in the repository: see
 +// build/rootfs/etc/techo5/boot.sh (adopts them from system_a into /store/techo5/audio-algorithms).
