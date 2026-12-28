@@ -503,3 +503,29 @@ A working helper prints `ACCEPT keyword="ALEXA"` and exits 0. The Studio's
 runs without them; the mount namespace, chroot, dropped uid, rlimits and
 seccomp filter still apply. Wake detection is local, and the following voice
 turn still goes to Home Assistant.
+
+## 19. Wake words and Amazon's engine
+
+**Alexa (Amazon's engine)** is only offered when the rootfs has
+`/usr/local/lib/techo5/pryon_stream` and
+`/usr/local/lib/techo5/vendorwake-exec` plus
+`/usr/local/sbin/techo5-vendor-wake-adopt`. Rebuild and redeploy the rootfs
+with those helper files (`build_octave_boot.py --pryon-stream ... --vendorwake-exec ...`)
+if the choice is absent in Home Assistant; the built-in microWakeWord and
+openWakeWord models work without them.
+
+Choosing it copies Amazon's engine and Alexa model from the unit's own
+read-only `system_a` (`/dev/mmcblk0p13`) into `/store/techo5/vendor-wake`
+(about 35 MiB). The release repository and rootfs never contain Amazon's
+engine. Test the sandbox from SSH with a 16 kHz mono WAV:
+
+```sh
+/usr/local/lib/techo5/vendorwake-exec test --store /store/techo5 \
+  --wav /tmp/clip.wav --realtime
+```
+
+A working helper prints `ACCEPT keyword="ALEXA"` and exits 0. The Studio's
+4.4 kernel has no pid, net, ipc or uts namespace, so the sandbox logs that it
+runs without them; the mount namespace, chroot, dropped uid, rlimits and
+seccomp filter still apply. Wake detection is local, and the following voice
+turn still goes to Home Assistant.

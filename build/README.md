@@ -101,6 +101,16 @@ Inputs required by the script (it fails loudly if any are missing):
   rootfs. With both binaries present, the rootfs includes them and
   `techo5-vendor-wake-adopt`, and echod offers **Alexa (Amazon's engine)** by
   copying the engine from the unit's own read-only `system_a` at run time.
+* Amazon wake-word engine helpers (optional, not shipped here):
+  `$TECHO5/bin/pryon_stream-arm`, `$TECHO5/bin/vendorwake-exec-arm`,
+  `$TECHO5/bin/vendorwake.wasm.gz` and `$TECHO5/bin/wasm_exec.js` (or
+  `--pryon-stream`, `--vendorwake-exec`, `--vendorwake-wasm`, `--wasm-exec`).
+  `pryon_stream` is the armv7 bionic helper built with the Android NDK by
+  `$TECHO5/tools/vendorwake/build.sh`, and the other files come from the same
+  script; they can also be extracted from an upstream `techo5-dot` release
+  rootfs. With both binaries present, the rootfs includes them and
+  `techo5-vendor-wake-adopt`, and echod offers **Alexa (Amazon's engine)** by
+  copying the engine from the unit's own read-only `system_a` at run time.
 * `btbridge` (or `--btbridge`) and a `--bt-modules` directory with
   `cmac.ko`, `bluetooth.ko` and `hci_vhci.ko` from
   `$TECHO5_DOT/tools/linux/build-bt-modules.sh` (built for the stock 4.4.22+
@@ -121,6 +131,10 @@ Outputs in `--out` (default `build/out`, git-ignored):
   It carries D-Bus, Avahi, BlueZ/bluez-alsa, `/usr/local/bin/techo5-librespot`, the AirPlay
   binaries, `/usr/local/bin/btbridge` and the built Bluetooth modules in
   `/usr/lib/techo5/modules/` when present. When the Amazon wake-word engine
+  helpers are supplied, it also carries `/usr/local/lib/techo5/pryon_stream`,
+  `vendorwake-exec` and the setup-page reader, plus
+  `/usr/local/sbin/techo5-vendor-wake-adopt`; the Amazon engine and models
+  themselves are never in the rootfs and are copied from `system_a` on demand. When the Amazon wake-word engine
   helpers are supplied, it also carries `/usr/local/lib/techo5/pryon_stream`,
   `vendorwake-exec` and the setup-page reader, plus
   `/usr/local/sbin/techo5-vendor-wake-adopt`; the Amazon engine and models

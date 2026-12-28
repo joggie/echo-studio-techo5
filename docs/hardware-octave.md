@@ -238,7 +238,22 @@ clockwise.
   own `system_a`; DLNA video needs a separate `techo5-ffmpeg` build, and optical
   line-in is not wired in yet.
 
-## 8. Buttons, privacy mute, watchdog, power
+## 8. Wake words
+
+echod includes local microWakeWord and openWakeWord models. The stock `system_a`
+also carries Amazon's Pryon wake-word engine (`/system/lib/libpryon.so`,
+`/system/bin/linker` and `/system/local/models/keyword/en-US/ALEXA`). When the
+octave rootfs includes `/usr/local/lib/techo5/pryon_stream`,
+`/usr/local/lib/techo5/vendorwake-exec` and
+`/usr/local/sbin/techo5-vendor-wake-adopt`, Home Assistant offers **Alexa
+(Amazon's engine)** beside the built-in models. Choosing it runs the adopt
+script, which mounts `system_a` read-only at `/dev/mmcblk0p13` and copies the
+engine and model into `/store/techo5/vendor-wake` (about 35 MiB); no Amazon
+files are in the rootfs or release repository. The helper runs in the same
+namespace, rlimit and seccomp sandbox as on upstream techo5. Detection stays
+local; the resulting voice request still goes to Home Assistant.
+
+## 9. Buttons, privacy mute, watchdog, power
 
 * gpio-keys: volume-up GPIO93, volume-down GPIO92, action GPIO42 (active-low,
   key code 138/115/114), mute GPIO14 (active-high, key code 113). The Action
@@ -263,7 +278,7 @@ clockwise.
   on early units; without a host serving BootROM the window times out and
   boot continues/falls to fastboot.
 
-## 9. Security state and extraction boundaries
+## 10. Security state and extraction boundaries
 
 * Remote access: the setup page is served by echod at
   `http://<device>:8181/setup` only while open. It is off by default and opens

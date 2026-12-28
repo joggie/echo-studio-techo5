@@ -83,7 +83,8 @@ lock_store() {
 	[ ! -L /store ] && $BB chmod go-w /store 2>/dev/null
 	[ ! -L $S ] && $BB chmod 700 $S 2>/dev/null
 	for p in /store $S $S/slots $S/slots/a $S/slots/b $S/modules $S/modules/* \
-		$S/firmware $S/firmware/* $S/.techo5-store $S/active $S/slots/*.state $S/tries; do
+		$S/firmware $S/firmware/* $S/vendor-wake $S/vendor-wake/* $S/vendor-wake.on \
+		$S/.techo5-store $S/active $S/slots/*.state $S/tries; do
 		[ -e "$p" ] && [ ! -L "$p" ] && $BB chmod go-w "$p" 2>/dev/null
 	done
 }
@@ -153,6 +154,26 @@ adopt_bt() {
 	fi
 }
 adopt_bt
+
+# --- Keep a store copy of Amazon's wake-word engine current after a Fire OS change, if one was adopted.
+adopt_vendor_wake() {
+	[ -e "$S/vendor-wake.on" ] || return 0
+	[ -x /usr/local/sbin/techo5-vendor-wake-adopt ] || return 0
+	loc=
+	if [ -r "$S/vendor-wake/want" ] && [ ! -L "$S/vendor-wake/want" ]; then
+		loc=$($BB sed 's/[[:space:]]//g; /^$/d' "$S/vendor-wake/want" 2>/dev/null | $BB tr '\n' ',' | $BB sed 's/,$//')
+	fi
+	rc=0
+	out=$($BB timeout -s KILL 120 /usr/local/sbin/techo5-vendor-wake-adopt ${loc:+--locales "$loc"} 2>&1) || rc=$?
+	out=$(printf '%s' "$out" | $BB tr '\n' ' ')
+	if [ $rc -eq 0 ]; then
+		$BB sync
+		say "vendor-wake: ${out:-ok}"
+	else
+		say "vendor-wake: adopt failed (rc=$rc): $out"
+	fi
+}
+adopt_vendor_wake
 
 # --- Users and groups for the system bus and the streaming receivers. The packages' install scripts
 # would make these; we unpack packages without running scripts. A bus policy naming a missing user is

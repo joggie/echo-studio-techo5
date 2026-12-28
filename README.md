@@ -272,6 +272,17 @@ Never commit `$WORK`, `$BACKUP`, `$HW`, `$BUILD` or logs.
   are device-specific and never go into the image or repository. A **Room
   placement** select (Corner, Wall, Freespace; default Wall) switches the stock
   room EQ filters live in the five-driver chain, with Freespace as bypass.
+* **Wake words:** the rootfs ships echod's built-in microWakeWord and openWakeWord
+  models. When the rootfs also carries the Amazon engine helpers
+  (`/usr/local/lib/techo5/pryon_stream`, `vendorwake-exec` and the setup-page
+  reader), Home Assistant also offers **Alexa (Amazon's engine)**. Choosing it
+  copies `libpryon.so`, the bionic linker and the Alexa model from your own
+  stock `system_a` into the userdata store; none of Amazon's files are shipped
+  here. Detection is local, while the request still goes to Home Assistant.
+  The **Wake word tone** select on the assistant sub-device (under
+  Configuration in Home Assistant) chooses Home Assistant, None, Chirp, Ding
+  or Rise; **None** disables the wake sound for that slot, and the follow-up
+  tone follows it unless set separately.
 * **Home Assistant update card is disabled in this build.** echod reports
   `v0.1.0-octave` and compiles no update channel for octave (no `techo5-dot`
   releases, and its architecture key is `arm-octave`). Older `v0.0.0-dev`

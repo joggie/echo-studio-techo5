@@ -26,6 +26,13 @@ Inputs (all supplied by the user; see README.md and docs/00-handbook):
                  default: sibling directory of --techo5-dot
   --inputs       techo5-dot inputs/ filled by techo5/tools/fetch-inputs.py;
                  default: <techo5-dot>/inputs
+
+Optional Amazon wake-word engine helpers (not shipped here; extract from a
+techo5-dot release rootfs or build with techo5/tools/vendorwake/build.sh):
+  --pryon-stream    armv7 bionic pryon_stream helper
+  --vendorwake-exec armv7 static vendorwake-exec launcher
+  --vendorwake-wasm gzipped setup-page reader (optional)
+  --wasm-exec       Go wasm_exec.js for the reader (optional)
 """
 from __future__ import annotations
 
@@ -229,6 +236,14 @@ class Build:
         self.btbridge = (args.btbridge.resolve() if args.btbridge
                          else self.dot / "bin/btbridge")
         self.bt_modules = args.bt_modules.resolve() if args.bt_modules else None
+        self.pryon_stream = (args.pryon_stream.resolve() if args.pryon_stream
+                             else self.techo5 / "bin/pryon_stream-arm")
+        self.vendorwake_exec = (args.vendorwake_exec.resolve() if args.vendorwake_exec
+                                else self.techo5 / "bin/vendorwake-exec-arm")
+        self.vendorwake_wasm = (args.vendorwake_wasm.resolve() if args.vendorwake_wasm
+                                else self.techo5 / "bin/vendorwake.wasm.gz")
+        self.wasm_exec = (args.wasm_exec.resolve() if args.wasm_exec
+                          else self.techo5 / "bin/wasm_exec.js")
 
     def _find_alpine(self) -> pathlib.Path:
         found = sorted(glob.glob(str(self.inputs / "alpine-minirootfs-*-armv7.tar.gz")))
@@ -263,6 +278,22 @@ class Build:
         for name in WIFI_FIRMWARE:
             require_file(self.hw / "firmware" / name, "Wi-Fi firmware from extract_hardware")
         require_file(self.hw / "i2s_to_spi_v209.bin", "FPGA bitstream from extract_hardware")
+        has_pryon, has_exec = self.pryon_stream.is_file(), self.vendorwake_exec.is_file()
+        if has_pryon != has_exec:
+            sys.exit("vendor wake needs both --pryon-stream and --vendorwake-exec "
+                     f"(got pryon_stream={has_pryon}, vendorwake-exec={has_exec})")
+        if has_pryon:
+            for path, what in ((self.pryon_stream, "pryon_stream"),
+                               (self.vendorwake_exec, "vendorwake-exec")):
+                require_file(path, what)
+                elf = path.read_bytes()[:20]
+                if len(elf) < 20 or elf[:4] != b"\x7fELF" or elf[4] != 1 or elf[5] != 1 or \
+                        struct.unpack_from("<H", elf, 18)[0] != 40:
+                    sys.exit(f"{path}: {what} is not a 32-bit little-endian ARM ELF")
+        wasm_pair = self.vendorwake_wasm.is_file() and self.wasm_exec.is_file()
+        if self.a.vendorwake_wasm is not None or self.a.wasm_exec is not None:
+            if not wasm_pair:
+                sys.exit("pass both --vendorwake-wasm and --wasm-exec for the setup page reader")
         models = [m for m in glob.glob(str(self.inputs / "models" / "*.tflite"))
                   if pathlib.Path(m).name != "terminator.tflite"]
         if not models:
@@ -407,6 +438,31 @@ class Build:
             shutil.rmtree(vr)
         os.symlink("../run", vr)
         copy_tree(self.overlay, self.rootfs)
+        if self.pryon_stream.is_file() and self.vendorwake_exec.is_file():
+            vwdir = self.rootfs / "usr/local/lib/techo5"
+            vwdir.mkdir(parents=True, exist_ok=True)
+            for src, name, mode in (
+                (self.pryon_stream, "pryon_stream", 0o755),
+                (self.vendorwake_exec, "vendorwake-exec", 0o755),
+            ):
+                dst = vwdir / name
+                if dst.exists() or dst.is_symlink():
+                    dst.unlink()
+                shutil.copy2(src, dst)
+                dst.chmod(mode)
+            if self.vendorwake_wasm.is_file() and self.wasm_exec.is_file():
+                for src, name in ((self.vendorwake_wasm, "vendorwake.wasm.gz"),
+                                  (self.wasm_exec, "wasm_exec.js")):
+                    dst = vwdir / name
+                    if dst.exists() or dst.is_symlink():
+                        dst.unlink()
+                    shutil.copy2(src, dst)
+                    dst.chmod(0o644)
+            print(f"vendor wake: {self.pryon_stream} -> /usr/local/lib/techo5/pryon_stream, "
+                  f"{self.vendorwake_exec} -> /usr/local/lib/techo5/vendorwake-exec")
+        else:
+            print("no vendor wake helpers (--pryon-stream and --vendorwake-exec): "
+                  "Alexa (Amazon's engine) will not be offered")
         eb = self.rootfs / "usr/local/bin/echod"
         if eb.exists() or eb.is_symlink():
             eb.unlink()
@@ -685,6 +741,16 @@ def main() -> int:
     ap.add_argument("--bt-modules", type=pathlib.Path, default=None,
                     help="directory with cmac.ko, bluetooth.ko and hci_vhci.ko built by "
                          "techo5-dot/tools/linux/build-bt-modules.sh")
+    ap.add_argument("--pryon-stream", type=pathlib.Path, default=None,
+                    help="armv7 bionic pryon_stream helper for Amazon's wake engine "
+                         "(default: <techo5>/bin/pryon_stream-arm)")
+    ap.add_argument("--vendorwake-exec", type=pathlib.Path, default=None,
+                    help="armv7 static vendorwake-exec launcher "
+                         "(default: <techo5>/bin/vendorwake-exec-arm)")
+    ap.add_argument("--vendorwake-wasm", type=pathlib.Path, default=None,
+                    help="gzipped setup-page reader wasm (default: <techo5>/bin/vendorwake.wasm.gz)")
+    ap.add_argument("--wasm-exec", type=pathlib.Path, default=None,
+                    help="Go wasm_exec.js for the setup-page reader (default: <techo5>/bin/wasm_exec.js)")
     ap.add_argument("--stock-boot", type=pathlib.Path, default=None,
                     help="stock boot image from your backup (default: <backup>/boot_b.img)")
     ap.add_argument("--overlay", type=pathlib.Path, default=None,
