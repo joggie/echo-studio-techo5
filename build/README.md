@@ -38,6 +38,12 @@ Build with `-tags "dot octave"`; `go test -tags "dot octave" ./...` and
 `go vet -tags "dot octave" ./...` pass, and the other dot, spot and panel build
 tags still compile. The patch contains no keys, secrets or device binaries.
 
+To refresh the octave port later, commit changes in the `techo5` checkout and run
+`python3 tools/octave_sync_upstream.py --techo5 "$TECHO5" --update-docs`: it
+fetches and rebases onto upstream, runs vet, the octave tests, the build-tag
+matrix and a 32-bit ARM build, regenerates this patch, checks it applies to a
+clean upstream worktree, and updates the tested-revision notes.
+
 The patch adds the octave board (detected from `/proc/device-tree/model` containing
 `octave`, or the idme device type id), the 9-channel FPGA capture path and
 CS42526 playback path, 24-module dual-LP5036 LED ring support, the `gpio-privacy` mute

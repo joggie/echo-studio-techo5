@@ -188,10 +188,13 @@ success 1), selecting slot B.
   release 20-100 ms) and the thermal compressor on all five drivers using the
   two-node voice-coil/magnet thermal model (`rvc_25`, `r_tv`, `r_tm`, `c_tv`,
   `c_tm`; thresholds 150 C, tweeter magnet 100 C). The thermal gain is a
-  conservative proportional reduction once a node passes its limit. The
-  excursion, crash and high-pass voltage compressors are disabled in the stock
-  configs; the nonlinear Bl(x)/Kms(x)/Le(x) driver correction is not ported.
-  The full-band limiters, woofer throttle and lowered CS42526 output remain the
+  conservative proportional reduction once a node passes its limit. A bounded
+  nonlinear loudspeaker observer computes Bl(x), Kms(x) and Le(x) from the same
+  config's offsets, scaling and polynomial coefficients and drives the
+  excursion average, excursion peak and crash limiter stages; the stock
+  configs leave those excursion stages disabled. The high-pass voltage
+  compressor is also disabled in the stock configs and is not ported. The
+  full-band limiters, woofer throttle and lowered CS42526 output remain the
   safety backstop. If any required tuning file is missing, echod logs the error
   and falls back to the safe untuned two-channel path.
 

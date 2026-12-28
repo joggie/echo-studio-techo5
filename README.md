@@ -299,7 +299,9 @@ Never commit `$WORK`, `$BACKUP`, `$HW`, `$BUILD` or logs.
   Alpine's classic receiver as fallback. Bluetooth uses Amazon's btmtksdio
   adopted from your own `system_a` plus built Bluetooth modules, BlueZ and
   bluez-alsa. DLNA video needs a separate techo5-ffmpeg build. Wi-Fi, voice, HA,
-  LED and buttons work.
+  LED and buttons work. On octave, **AirPlay sets the volume** defaults on: the
+  iPhone AirPlay slider moves the Studio's device volume and shairport-sync
+  sends the audio at full level, avoiding the quiet two-volume arrangement.
 * **Line in:** the 3.5 mm analog input is captured through the CS42526 ADC
   (`hw:0,2`) and played through the speaker as a received track named "Line In".
   A **Line in** switch in Home Assistant (on by default) turns the pass-through

@@ -151,6 +151,14 @@ uploaded and `0x7ead0002` was seen.
   addr show wlan0` and `cat /run/techo5/ip`.
 * The tarball/checksums must come from the same build; missing files cause a
   hash check failure and you should redeploy.
+* To deploy without the USB ACM console, use `--transport ssh` with
+  `--ssh-key` and optionally `--ssh-known-hosts`; add `--enter-rescue` to run
+  `slotctl rescue` over SSH and cold-cycle the smart plug (`ECHO_PLUG_HOST`)
+  before deploying. The rescue firewall allows the upload ports 8181 and 8928.
+* After the boot has committed healthy, run
+  `python3 tools/octave_smoke_test.py --host "$OCTAVE_DEVICE_HOST"`
+  (optionally with `--expected-echod-sha256`) to check slots, tries, echod,
+  ports, memory, disk, pstore and recent fatal/OOM lines over SSH.
 
 ## 7. Wi-Fi does not associate
 
@@ -383,6 +391,15 @@ boot script mounts, and the firewall's AirPlay rules.
 * If AirPlay is on but no receiver runs, check the echod log for `streaming: on` and for
 shairport-sync or nqptp errors. The metadata warning about an empty
 `metadata.cover_art_cache_directory` is harmless.
+* On octave, **AirPlay sets the volume** is on by default: the iPhone slider
+moves the device volume and shairport-sync ignores the sender's own scaling,
+which fixed AirPlay being much quieter than the voice path. Turn the switch off
+under Configuration if you prefer the sender's independent slider.
+* If AirPlay is silent or the iPhone drops back to the phone, check that
+`/run/techo5-airplay2-jump` says `INPUT 2 -i wlan0` and that
+`iptables-legacy -S INPUT` contains `-A INPUT -i wlan0 -j TECHO5-AP2` while the
+AirPlay 2 receiver runs. Restarting echod reinstalls the jump; running
+`techo5-firewall` manually flushes INPUT until echod starts streaming again.
 
 * DLNA audio is built into echod: turn on the **DLNA** switch and it answers on
 port 8181 (`/dlna/device.xml`) and SSDP port 1900/udp. `dlna: renderer on` in the
