@@ -143,8 +143,11 @@ success 1), selecting slot B.
   `CS42526 SHUTDOWN`, `CS42526 Init`, `Ext_Speaker_Amp_Switch`,
   `Ext_Speaker_Amp_Mute`. Stock `mixer_paths.xml` sets near-maximum volume and
   unmutes the external amp; echod fixes the AOUTs at 240 (-7.5 dB), enables
-  `Woofer Fault Handler`, and gates the amp off/muted when idle. Woofer fault
-  GPIO27 and OTW GPIO43 (active-low) are present in the DT.
+  `Woofer Fault Handler`, and gates the amp off/muted when idle. The idle gate
+  waits 800 ms after raising `Ext_Speaker_Amp_Switch` before releasing
+  `Ext_Speaker_Amp_Mute`, matching stock `mixer_paths.xml`'s woofer-pop delay
+  (the previous 75 ms settle could crackle on wake). Woofer fault GPIO27 and
+  OTW GPIO43 (active-low) are present in the DT.
 * **Line in (3.5 mm combo jack):** the analog input is digitized by the CS42526
   ADC and captured through `AIN Mux` EXT ADC, `O09 I03 Switch` / `O10 I04 Switch`
   and the VUL front end as PCM device 2 (`MultiMedia1_Capture`), 48 kHz S16_LE

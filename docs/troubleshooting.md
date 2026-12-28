@@ -201,7 +201,12 @@ uploaded and `0x7ead0002` was seen.
   untuned` and falls back to the old safe stereo path. Re-run the boot script
   or copy the files from your own `system_a`; never commit them.
 * If the speaker is silent, check the external amp idle gate/mute controls and
-  CS42526 init/SHUTDOWN; if the microphones are silent, check the physical
+  CS42526 init/SHUTDOWN. A pop or crackle right after a long idle (the amp
+  sleeps after 10 s) is the amplifier waking: the gate now waits 800 ms after
+  raising `Ext_Speaker_Amp_Switch` before releasing `Ext_Speaker_Amp_Mute`,
+  matching stock `mixer_paths.xml`'s woofer-pop delay, instead of the old
+  75 ms. Older rootfs builds can crackle once after each idle sleep. If the
+  microphones are silent, check the physical
   mute latch (`/sys/devices/platform/gpio-privacy/state`). Software cannot
   release a latched mute; press the physical mute button once. While muted the
   mute button's red LED is lit; the full ring is off by default and only turns
