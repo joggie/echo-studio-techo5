@@ -211,6 +211,14 @@ uploaded and `0x7ead0002` was seen.
   release a latched mute; press the physical mute button once. While muted the
   mute button's red LED is lit; the full ring is off by default and only turns
   red if an effect is chosen for **Ring while muted**.
+* Echo cancellation on the Studio uses a software reference built from the
+  mono average of the five rendered drivers; capture loopback channels 7 and
+  8 are silent in the six-channel speaker path. A healthy log over music
+  shows `echo cancellation running engine=builtin ref_dbfs=...` and
+  `echo cancellation idle best_db=...` around 15 to 21 dB on one unit at
+  volume 15. If it shows `best_db` near 0, or repeated `echo cancellation
+  running` at `ref_dbfs` near -75 dBFS, the booted rootfs predates this fix.
+  Wake words over music depend on this cancellation.
 * Wake-word models are copied to `/data/misc/echolocal/models/`; echod logs
   should show `board=octave`, `privacy: mute backend backend=gpio-privacy`, and
   wake detection scores. The HA Bass, Treble and Clearer speech controls now

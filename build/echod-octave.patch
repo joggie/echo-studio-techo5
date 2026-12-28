@@ -1422,6 +1422,85 @@ index 00000000..5964d3f1
 +		t.Error("the software reference should not count as following the speaker")
 +	}
 +}
+diff --git a/echod/internal/hardware/mic/softref_octave_test.go b/echod/internal/hardware/mic/softref_octave_test.go
+new file mode 100644
+index 00000000..498373a8
+--- /dev/null
++++ b/echod/internal/hardware/mic/softref_octave_test.go
+@@ -0,0 +1,47 @@
++//go:build dot && octave
++
++package mic
++
++import (
++	"testing"
++
++	"github.com/HuskerMinion/techo5/echod/internal/layout"
++	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
++	"github.com/HuskerMinion/techo5/echod/internal/lib/echoref"
++)
++
++type octaveFakeCapture struct{}
++
++func (octaveFakeCapture) Read([]byte) (int, error) { return 0, nil }
++func (octaveFakeCapture) Close() error             { return nil }
++func (octaveFakeCapture) Delay() (int, error)      { return 0, nil }
++func (octaveFakeCapture) Config() alsa.Config      { return alsa.Config{Channels: Channels} }
++
++func TestOctaveUsesTheSoftwareReference(t *testing.T) {
++	wasBoard := layout.Board
++	wasUse := echoref.InUse()
++	t.Cleanup(func() {
++		layout.Board = wasBoard
++		echoref.Use(wasUse)
++	})
++
++	echoref.Use(false)
++	layout.Board = "octave"
++	c := withSoftRef(octaveFakeCapture{})
++	if _, ok := c.(*softRefCapture); !ok {
++		t.Fatalf("withSoftRef on octave returned %T, want *softRefCapture", c)
++	}
++	if !echoref.InUse() {
++		t.Error("withSoftRef on octave did not enable the software reference")
++	}
++
++	layout.Board = "biscuit"
++	echoref.Use(false)
++	c = withSoftRef(octaveFakeCapture{})
++	if _, ok := c.(octaveFakeCapture); !ok {
++		t.Fatalf("withSoftRef on biscuit returned %T, want the capture unchanged", c)
++	}
++	if echoref.InUse() {
++		t.Error("withSoftRef on biscuit enabled the software reference")
++	}
++}
+diff --git a/echod/internal/hardware/mic/softref_radar.go b/echod/internal/hardware/mic/softref_radar.go
+index 62a10ab8..0bec63d3 100644
+--- a/echod/internal/hardware/mic/softref_radar.go
++++ b/echod/internal/hardware/mic/softref_radar.go
+@@ -18,11 +18,19 @@ import (
+ // So the Echo 2nd gen takes the software reference made from what the speaker sent (lib/echoref), as
+ // the Echo Shows whose loopback folds do (softref_cronos.go): it has no room in it to learn. The Echo
+ // Dot 2nd gen (biscuit) shares this build and keeps its loopback, not measured to need this.
++//
++// The Echo Studio's (octave) loopback slots are silent while its five-driver, six-channel playback
++// runs: measured on a unit 2026-12-28, a stereo tone on PCM device 0 appears on ch7 and ch8, while
++// the same tone driven through the octave speaker player leaves them at -88 dBFS and the microphones
++// carry the echo at -38 dBFS. The vendor ASR pipeline also takes the speaker's own five-channel
++// output as its reference (asp.cfg). So octave takes the software reference too, fed from the mono
++// average of its five rendered drivers.
+ 
+-// withSoftRef is c, with the software reference in place of its loopback on the Echo 2nd gen.
++// withSoftRef is c, with the software reference in place of its loopback on the Echo 2nd gen and the
++// Echo Studio.
+ func withSoftRef(c capture) capture {
+ 	d, ok := c.(delayedCapture)
+-	if !layout.Radar() || !ok || Refs != 2 {
++	if (!layout.Radar() && !layout.Octave()) || !ok || Refs != 2 {
+ 		return c
+ 	}
+ 	echoref.Use(true)
 diff --git a/echod/internal/hardware/privacy/platform_donut.go b/echod/internal/hardware/privacy/platform_donut.go
 index 4907a1ae..9934a9f2 100644
 --- a/echod/internal/hardware/privacy/platform_donut.go
@@ -1540,10 +1619,10 @@ index beff3174..c803ce80 100644
  
 diff --git a/echod/internal/hardware/speaker/paths_octave.go b/echod/internal/hardware/speaker/paths_octave.go
 new file mode 100644
-index 00000000..f6f3bb66
+index 00000000..8e49d498
 --- /dev/null
 +++ b/echod/internal/hardware/speaker/paths_octave.go
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,207 @@
 +//go:build dot && octave
 +
 +package speaker
@@ -1671,6 +1750,9 @@ index 00000000..f6f3bb66
 +
 +const DRAMHold = ""
 +const startFull = false
++
++// softRef is on: the capture's loopback slots are silent under the five-driver stream, so the echo
++// reference is the mono average of the five rendered drivers (mic/softref_radar.go).
 +const softRef = true
 +
 +var speakerFormat = cardFormat{rate: Rate, bits: Bits, open: openSequence}
@@ -1815,21 +1897,23 @@ index a04508eb..9aa8a4cd 100644
  package speaker
  
 diff --git a/echod/internal/hardware/speaker/speaker.go b/echod/internal/hardware/speaker/speaker.go
-index 1c875966..5ea2869e 100644
+index 1c875966..bbe5c5a3 100644
 --- a/echod/internal/hardware/speaker/speaker.go
 +++ b/echod/internal/hardware/speaker/speaker.go
-@@ -175,6 +175,10 @@ type Player struct {
+@@ -175,6 +175,12 @@ type Player struct {
  	// Mono uses the first lane; athena, which can play stereo, has a second lane and chain for its
  	// other driver, so stereo turns on and off while playing (SetStereo).
  	tuning *asp.Tuning
 +	// octave is the Echo Studio's five-driver chain. It replaces the single-driver chains above;
-+	// fill writes its six-channel S16 output into octaveBuf for Run to send to the card.
++	// fill writes its six-channel S16 output into octaveBuf for Run to send to the card, and the
++	// mono average of the five drivers into refBuf for the software echo reference.
 +	octave    *asp.Octave
 +	octaveBuf []byte
++	refBuf    []byte
  	// canStereo is a board with two internal drivers that can play stereo: athena. stereo is whether
  	// it does, which starts mono unless speaker.stereo is saved.
  	canStereo bool
-@@ -228,6 +232,9 @@ type Player struct {
+@@ -228,6 +234,9 @@ type Player struct {
  	tone      atomic.Value // asp.Tone
  	addonTone atomic.Value // [asp.MaxTonePeaks]asp.Peak
  	applied   asp.Tone
@@ -1839,7 +1923,7 @@ index 1c875966..5ea2869e 100644
  
  	// speaking is how many claims for words are playing (Driver.ClaimSpeech), and clearer the Clearer
  	// speech switch: with both, the write loop adds the speech shelf to the listener's own.
-@@ -258,8 +265,11 @@ type Player struct {
+@@ -258,8 +267,11 @@ type Player struct {
  
  	// gate is the amplifier switched off while idle (idleGate), nil on every board that keeps it as it
  	// is; idle decides when, and claimed is a claim holding the speaker (Hold). See idle.go.
@@ -1853,7 +1937,7 @@ index 1c875966..5ea2869e 100644
  	claimed atomic.Bool
  	// wakeFails is the gated amplifier's wakes that failed in a row (ampWake).
  	wakeFails atomic.Int32
-@@ -456,11 +466,16 @@ func New() *Player {
+@@ -456,11 +468,16 @@ func New() *Player {
  	p.voice, p.resampling = NewResampler(config.ResampleSinc)
  	p.SetVolume(VolumeSteps)
  	p.on.Store(config.DefaultASP)
@@ -1870,7 +1954,7 @@ index 1c875966..5ea2869e 100644
  	t, err := loadDriverTuning()
  	if err != nil {
  		slog.Error("the driver tuning is not available, playing untuned", "err", err)
-@@ -728,6 +743,15 @@ func (p *Player) path(out Output) []kctl {
+@@ -728,6 +745,15 @@ func (p *Player) path(out Output) []kctl {
  // waking it from an idle sleep, which a path written again (a start, a change of output, Reopen) is
  // the moment for. The Echo 2nd gen's gate is its MuteSwitch, so it is switched here as before, and
  // switching it on counts as awake for the idle gate.
@@ -1886,7 +1970,7 @@ index 1c875966..5ea2869e 100644
  func (p *Player) amp(on bool) {
  	if p.gate != nil && AmpSwitch == "" && MuteSwitch == "" {
  		if on {
-@@ -757,12 +781,16 @@ func (p *Player) amp(on bool) {
+@@ -757,12 +783,16 @@ func (p *Player) amp(on bool) {
  	}
  	if !on {
  		p.apply(ampOff())
@@ -1904,7 +1988,7 @@ index 1c875966..5ea2869e 100644
  		p.apply(release)
  	}
  }
-@@ -782,6 +810,11 @@ func (p *Player) unmute() {
+@@ -782,6 +812,11 @@ func (p *Player) unmute() {
  		// A stream started again after an idle sleep: the mute is let go, so the gate is awake.
  		p.idle.settled(ampAwake)
  	}
@@ -1916,22 +2000,24 @@ index 1c875966..5ea2869e 100644
  	p.apply([]kctl{{name: MuteSwitch, value: "Off"}})
  }
  
-@@ -1078,6 +1111,9 @@ func (p *Player) Run(ctx context.Context) error {
+@@ -1078,6 +1113,10 @@ func (p *Player) Run(ctx context.Context) error {
  		return errors.New("speaker: the playback device is not held")
  	}
  	buf := make([]byte, period*Channels*Bits/8)
 +	if p.octave != nil {
 +		p.octaveBuf = make([]byte, period*asp.OctaveChannels*2)
++		p.refBuf = make([]byte, period*Channels*Bits/8)
 +	}
  	defer raiseWritePriority()()
  
  	// The order the vendor HAL uses on a route change: route with the amplifier off, let the
-@@ -1219,12 +1255,18 @@ func (p *Player) Run(ctx context.Context) error {
+@@ -1219,12 +1258,19 @@ func (p *Player) Run(ctx context.Context) error {
  		}
  		if hold {
  			clear(buf)
 +			if p.octave != nil {
 +				clear(p.octaveBuf)
++				clear(p.refBuf)
 +			}
  		} else {
  			p.fill(buf)
@@ -1945,20 +2031,23 @@ index 1c875966..5ea2869e 100644
  		if s := p.sink.Load(); s != nil {
  			// The sink gets the audio; the codec keeps its pace on silence.
  			s.push(buf)
-@@ -1232,7 +1274,11 @@ func (p *Player) Run(ctx context.Context) error {
+@@ -1232,7 +1278,14 @@ func (p *Player) Run(ctx context.Context) error {
  			sinking = true
  		}
  		sent := to
 -		if ch := cur.chans(); ch != Channels {
 +		if p.octave != nil {
-+			// The software reference is stereo and is not used on octave, whose FPGA loopback is
-+			// the real reference; keep the pre-DSP stereo buffer if it ever is.
-+			sent = buf
++			// The capture's loopback slots are silent under the five-driver stream, so the software
++			// reference is the mono average fill wrote from the five drivers. A sink has the audio
++			// and the codec is sent silence, so there is nothing to reference.
++			if !sinking {
++				sent = p.refBuf
++			}
 +		} else if ch := cur.chans(); ch != Channels {
  			// A card with a slot per driver: the sink, the spectrum and the echo reference keep the
  			// stereo period, the card gets the drivers.
  			p.spread = p.spreadDrivers(to, ch, p.driven && !sinking, p.spread[:0])
-@@ -1461,7 +1507,7 @@ func (p *Player) fill(buf []byte) {
+@@ -1461,7 +1514,7 @@ func (p *Player) fill(buf []byte) {
  	out := p.Output()
  	speaker := (out == OutputSpeaker || out == OutputBoth) && !sinking
  	// A board with a slot per driver takes left and right whole: its tweeters are a side each.
@@ -1967,7 +2056,7 @@ index 1c875966..5ea2869e 100644
  	mono := speaker && !stereo
  	mixAfter := mono && p.linked != nil
  
-@@ -1570,35 +1616,46 @@ func (p *Player) fill(buf []byte) {
+@@ -1570,35 +1623,46 @@ func (p *Player) fill(buf []byte) {
  			share = p.level[max(0, min(step, VolumeSteps))]
  		}
  		heat := int(p.heat.Load())
@@ -2035,7 +2124,7 @@ index 1c875966..5ea2869e 100644
  	minStep := topLimitStep()
  	topLimit := speaker && minStep > 0 && step >= minStep
  	if !speaker {
-@@ -1673,6 +1730,15 @@ func (p *Player) fill(buf []byte) {
+@@ -1673,6 +1737,22 @@ func (p *Player) fill(buf []byte) {
  		binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*k)))
  	}
  	if !tuned {
@@ -2047,11 +2136,18 @@ index 1c875966..5ea2869e 100644
 +				p.octaveBuf = p.octaveBuf[:need]
 +			}
 +			clear(p.octaveBuf)
++			refNeed := period * Channels * Bits / 8
++			if cap(p.refBuf) < refNeed {
++				p.refBuf = make([]byte, refNeed)
++			} else {
++				p.refBuf = p.refBuf[:refNeed]
++			}
++			clear(p.refBuf)
 +		}
  		if (topLimit && drain) || !p.topLim.idle() {
  			p.topLim.processS16Stereo(buf, topLimit)
  		}
-@@ -1683,6 +1749,48 @@ func (p *Player) fill(buf []byte) {
+@@ -1683,6 +1763,60 @@ func (p *Player) fill(buf []byte) {
  	// about what is playing.
  	stale := p.stale.Swap(false)
  
@@ -2086,13 +2182,25 @@ index 1c875966..5ea2869e 100644
 +		} else {
 +			p.octaveBuf = p.octaveBuf[:need]
 +		}
++		refNeed := period * Channels * Bits / 8
++		if cap(p.refBuf) < refNeed {
++			p.refBuf = make([]byte, refNeed)
++		} else {
++			p.refBuf = p.refBuf[:refNeed]
++		}
 +		for j := range period {
 +			base := j * asp.OctaveChannels * 2
 +			k := ramped(from.post, post, j)
++			var sum int32
 +			for d := range asp.OctaveDrivers {
-+				binary.LittleEndian.PutUint16(p.octaveBuf[base+d*2:], uint16(clamp16(out[d][j]*full*k)))
++				v := clamp16(out[d][j] * full * k)
++				binary.LittleEndian.PutUint16(p.octaveBuf[base+d*2:], uint16(v))
++				sum += int32(v)
 +			}
 +			binary.LittleEndian.PutUint16(p.octaveBuf[base+asp.OctaveDrivers*2:], 0)
++			m := uint16(int16(sum / asp.OctaveDrivers))
++			binary.LittleEndian.PutUint16(p.refBuf[j*4:], m)
++			binary.LittleEndian.PutUint16(p.refBuf[j*4+2:], m)
 +		}
 +		return
 +	}
@@ -2100,7 +2208,7 @@ index 1c875966..5ea2869e 100644
  	// Without a curve of its own, the volume attenuates what the tuning produced: the compressor
  	// then works on full-scale music at every volume. Each driver has independent limiter state;
  	// in mono the second chain, where there is one, waits, and is reset when stereo comes back.
-@@ -1927,12 +2035,20 @@ func (p *Player) SetStereo(on bool) bool {
+@@ -1927,12 +2061,20 @@ func (p *Player) SetStereo(on bool) bool {
  	return on
  }
  
@@ -2124,7 +2232,7 @@ index 1c875966..5ea2869e 100644
  	on = on && p.hasTuning()
  	if on && !p.on.Load() {
  		p.stale.Store(true)
-@@ -1945,6 +2061,19 @@ func (p *Player) SetASP(on bool) bool {
+@@ -1945,6 +2087,19 @@ func (p *Player) SetASP(on bool) bool {
  // nothing on a device playing untuned — there is no chain to put it in.
  func (p *Player) SetTone(t asp.Tone) { p.tone.Store(t) }
  

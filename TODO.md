@@ -9,6 +9,8 @@
 - Boot health: echod logs a periodic `memory health` line with kernel available memory and Go heap/sys/gc values, diagnostics reports memory available, and `octave_smoke_test.py` checks memory, pstore, dmesg and fatal/OOM lines after deploys. The earlier one-off sendspin OOM has not recurred; watch the memory health line and smoke test if it does.
 - Workflow tools added: `octave_deploy_store.py --transport ssh --enter-rescue` deploys over keys-only SSH and the smart plug, `octave_smoke_test.py` runs read-only post-deploy checks, and `octave_sync_upstream.py` automates the next upstream rebase, test/build matrix, patch regeneration and clean-apply check. AirPlay sets volume now defaults on for octave.
 
+- Echo reference / wake word over music 2026-12-28: the capture loopback slots are silent under the octave five-driver six-channel stream, so octave now feeds echod's echo canceller from the mono average of the five rendered drivers (software reference). Deployed to slot `a` and verified: Sendspin music at volume 15 logged `best_db=21.379` / `last_db=15.174` (previously near 0), and `octave_smoke_test.py` passed 15/15. Wake-word validation over music is pending user confirmation.
+
 ## Later / optional
 
 - Cold-boot stress test after the latest rootfs: repeat several smart-plug cycles and confirm `0 healthy`, empty pstore, good slots and passing `octave_smoke_test.py`.

@@ -133,6 +133,14 @@ success 1), selecting slot B.
   the stock kernel via `CONFIG_EXTRA_FIRMWARE`, not in `/system/vendor/firmware`.
   `extract/extract_hardware_from_backup.py` recovers it from your own
   `boot_b.img`.
+* **Echo reference:** channels 7 and 8 carry a played two-channel tone on
+  PCM device 0, but they stay silent while the five-driver six-channel
+  stream runs. Echod therefore uses the software reference in `lib/echoref`,
+  fed from the mono average of the five rendered drivers, just as the
+  vendor ASR pipeline takes the speaker's five-channel output as its
+  reference (`asp.cfg`). On a unit playing Sendspin music at volume 15, the
+  canceller logged `best_db=21.379` and `last_db=15.174`; before this
+  change the same music logged `best_db` near 0.
 * **Playback (CS42526):** physical speaker path is PCM device 0
   (`HMDI_PLayback` -> HDMIO backend -> `cs42526` on `i2c@1100b000` at 0x4c,
   reset GPIO10); device 6 (`DL1_Playback`) only reaches a dummy I2S backend.
