@@ -13,11 +13,16 @@ exec > /dev/kmsg 2>&1
 say() { echo "octave boot: $*"; }
 
 $BB mount -t proc proc /proc 2>/dev/null
+$BB mount -o remount,hidepid=2 /proc 2>/dev/null
 $BB mount -t sysfs sysfs /sys 2>/dev/null
+# The slot directory is the root; other users must be able to traverse it.
+$BB chmod 755 / 2>/dev/null
 for k in protected_symlinks:1 protected_hardlinks:1 protected_fifos:2 protected_regular:2; do
 	f=/proc/sys/fs/${k%%:*}
 	[ -w "$f" ] && echo "${k##*:}" > "$f" 2>/dev/null
 done
+[ -w /proc/sys/kernel/dmesg_restrict ] && echo 1 > /proc/sys/kernel/dmesg_restrict 2>/dev/null
+[ -w /proc/sys/kernel/kptr_restrict ] && echo 1 > /proc/sys/kernel/kptr_restrict 2>/dev/null
 $BB mkdir -p /dev/pts /dev/shm /tmp /data /store /run /run/techo5 /var/log /var/tmp
 [ -c /dev/null ] || $BB mknod -m 666 /dev/null c 1 3
 [ -c /dev/console ] || $BB mknod -m 600 /dev/console c 5 1
@@ -41,6 +46,8 @@ $BB mount -t tmpfs -o mode=0755 tmpfs /var/log 2>/dev/null
 $BB mount -t tmpfs -o size=16m,mode=1777 tmpfs /var/tmp 2>/dev/null
 [ -s /etc/hostname ] && $BB hostname -F /etc/hostname
 $BB --install -s 2>/dev/null
+# SSH sessions use dropbear's PATH, which has no /usr/local; link the unit tools where it looks.
+for t in slotctl wifi-set to-twrp techo5-net; do $BB ln -sfn /usr/local/sbin/$t /usr/sbin/$t; done
 [ -e /sbin/mdev ] || $BB ln -sfn $BB /sbin/mdev
 $BB mdev -s 2>/dev/null
 echo 0 > /sys/module/printk/parameters/disable_uart 2>/dev/null
@@ -82,6 +89,88 @@ lock_store() {
 }
 lock_store
 say "store $([ -e $S/.techo5-store ] && echo mounted || echo unavailable)"
+
+# --- SSH keys and host keys live on userdata so they survive slot updates.
+KEYS=/data/misc/echolocal/ssh
+HOSTKEYS=/data/techo5-linux/dropbear
+if [ -d /data/techo5-linux ]; then
+	$BB mkdir -p $KEYS $HOSTKEYS
+	for p in $KEYS $HOSTKEYS; do
+		[ ! -L "$p" ] && $BB chmod 700 "$p" 2>/dev/null
+	done
+	if [ -e "$KEYS/authorized_keys" ] && [ ! -L "$KEYS/authorized_keys" ]; then
+		$BB chmod 600 "$KEYS/authorized_keys" 2>/dev/null
+	fi
+	$BB chmod 700 /root 2>/dev/null
+	[ -L /root/.ssh ] || $BB rm -rf /root/.ssh
+	$BB ln -sfn $KEYS /root/.ssh
+	[ -L /etc/dropbear ] || $BB rm -rf /etc/dropbear
+	$BB ln -sfn $HOSTKEYS /etc/dropbear
+	OLD=/data/techo5-linux/ssh
+	if [ -s $OLD/authorized_keys ] && [ ! -L $OLD/authorized_keys ] && [ ! -e $KEYS/authorized_keys ] && [ ! -L $KEYS/authorized_keys ]; then
+		$BB cp $OLD/authorized_keys $KEYS/authorized_keys
+		[ ! -L $KEYS/authorized_keys ] && $BB chmod 600 $KEYS/authorized_keys
+		[ -s $OLD/dropbear_ed25519_host_key ] && [ ! -e $HOSTKEYS/dropbear_ed25519_host_key ] &&
+			$BB cp $OLD/dropbear_ed25519_host_key $HOSTKEYS/dropbear_ed25519_host_key
+		$BB mv $OLD $OLD.migrated
+		$BB sync
+		say "ssh keys moved to $KEYS"
+	fi
+fi
+
+# --- Adopt the unit's own audio tuning files. These are vendor coefficients and are never shipped
+# in the rootfs; echod's five-driver chain reads them from the store.
+adopt_audio() {
+	A=$S/audio-algorithms
+	[ -e "$A/AFE.cfg" ] && [ -e "$A/UserEQ.cfg" ] && return 0
+	[ -b /dev/mmcblk0p13 ] || $BB mknod -m 600 /dev/mmcblk0p13 b 179 13 2>/dev/null
+	$BB mkdir -p /mnt/system
+	if $BB mount -t ext4 -o ro /dev/mmcblk0p13 /mnt/system 2>/dev/null; then
+		SRC=/mnt/system/system/vendor/etc/audio-algorithms
+		if [ -d "$SRC" ]; then
+			$BB mkdir -p "$A"
+			$BB cp -f "$SRC"/* "$A"/ 2>/dev/null
+			[ -f /mnt/system/system/vendor/etc/quantum/asp.cfg ] && $BB cp -f /mnt/system/system/vendor/etc/quantum/asp.cfg "$A"/asp.cfg 2>/dev/null
+			$BB chmod 600 "$A"/* 2>/dev/null
+			say "adopted audio tuning files into the store"
+		fi
+		$BB umount /mnt/system
+	fi
+}
+adopt_audio
+
+# --- Adopt Amazon's btmtksdio driver and Bluetooth firmware from the unit's own system_a.
+adopt_bt() {
+	[ -e "$S/modules/btmtksdio.ko" ] && return 0
+	[ -b /dev/mmcblk0p13 ] || $BB mknod -m 600 /dev/mmcblk0p13 b 179 13 2>/dev/null
+	$BB mkdir -p /mnt/system $S/modules $S/firmware
+	if $BB mount -t ext4 -o ro /dev/mmcblk0p13 /mnt/system 2>/dev/null; then
+		$BB cp -f /mnt/system/system/lib/modules/btmtksdio.ko "$S/modules/" 2>/dev/null
+		$BB cp -f /mnt/system/system/vendor/firmware/* "$S/firmware/" 2>/dev/null
+		$BB chmod 600 "$S/modules/btmtksdio.ko" "$S/firmware"/* 2>/dev/null
+		$BB umount /mnt/system
+		[ -e "$S/modules/btmtksdio.ko" ] && say "adopted btmtksdio and Bluetooth firmware into the store"
+	fi
+}
+adopt_bt
+
+# --- Users and groups for the system bus and the streaming receivers. The packages' install scripts
+# would make these; we unpack packages without running scripts. A bus policy naming a missing user is
+# dropped as the bus loads it, so this has to happen before echod starts.
+$BB grep -q '^messagebus:' /etc/group || echo 'messagebus:x:101:messagebus' >> /etc/group
+$BB grep -q '^messagebus:' /etc/passwd || echo 'messagebus:x:100:101:messagebus:/run/dbus:/sbin/nologin' >> /etc/passwd
+$BB grep -q '^bluealsa:' /etc/passwd || echo 'bluealsa:x:120:18:bluealsa:/var/lib/bluealsa:/sbin/nologin' >> /etc/passwd
+$BB grep -q '^avahi:' /etc/group || echo 'avahi:x:86:' >> /etc/group
+$BB grep -q '^avahi:' /etc/passwd || echo 'avahi:x:86:86:avahi:/var/lib/avahi:/sbin/nologin' >> /etc/passwd
+$BB grep -q '^streaming:' /etc/group || echo 'streaming:x:88:' >> /etc/group
+$BB grep -q '^streaming:' /etc/passwd || echo 'streaming:x:88:88:streaming:/var/empty:/sbin/nologin' >> /etc/passwd
+$BB grep -q '^inet:' /etc/group || echo 'inet:x:3003:' >> /etc/group
+for u in avahi streaming; do
+	$BB grep -Eq "^inet:.*[:,]$u(,|$)" /etc/group || $BB sed -i -E "/^inet:/{s/:$/:$u/;t;s/$/,$u/}" /etc/group
+done
+$BB mkdir -p /run/dbus /run/techo5-streaming /var/empty /var/lib/avahi /var/lib/bluealsa /usr/var/lib/bluealsa 2>/dev/null
+$BB chown 86:86 /var/lib/avahi 2>/dev/null || true
+$BB chown 120:18 /var/lib/bluealsa /usr/var/lib/bluealsa 2>/dev/null || true
 
 # Timezone files live on userdata; /etc/localtime and /etc/timezone are symlinks to them.
 if [ -d /data/misc/echolocal ]; then
@@ -159,6 +248,34 @@ $BB ip link set lo up 2>/dev/null
 		fi
 	else
 		say "no Wi-Fi driver in $MODS: no Wi-Fi"
+	fi
+) &
+
+# --- Bluetooth's radio, after Wi-Fi because the two share the chip. Amazon's btmtksdio makes
+# /dev/stpbt (raw H4); our 4.4.22+ modules turn it into /dev/vhci/hci0 through btbridge, then
+# techo5-bt brings up BlueZ and bluez-alsa. echod picks them up whenever they arrive.
+(
+	i=0
+	while [ $i -lt 30 ] && [ ! -e /sys/class/net/wlan0 ]; do $BB sleep 1; i=$((i + 1)); done
+	if [ -e $S/modules/btmtksdio.ko ] && [ -e /sys/class/net/wlan0 ]; then
+		echo /sbin/mdev > /proc/sys/kernel/hotplug 2>/dev/null
+		$BB grep -q '^btmtksdio ' /proc/modules || $BB insmod $S/modules/btmtksdio.ko 2>/run/techo5/insmod.err || say "insmod btmtksdio: $($BB cat /run/techo5/insmod.err 2>/dev/null)"
+		i=0
+		while [ $i -lt 15 ] && [ ! -e /dev/stpbt ]; do $BB mdev -s 2>/dev/null; $BB sleep 1; i=$((i + 1)); done
+		say "bluetooth radio $([ -e /dev/stpbt ] && echo up || echo missing)"
+		if [ -e /dev/stpbt ]; then
+			for m in cmac bluetooth hci_vhci; do
+				[ -e /usr/lib/techo5/modules/$m.ko ] || { say "bluetooth: $m.ko missing"; continue; }
+				$BB insmod /usr/lib/techo5/modules/$m.ko 2>/run/techo5/insmod.err || say "bluetooth: $m.ko did not load: $($BB cat /run/techo5/insmod.err 2>/dev/null)"
+			done
+			$BB mdev -s 2>/dev/null
+			if [ -e /dev/vhci ]; then
+				/usr/local/sbin/techo5-bt > /dev/null 2>&1 &
+				i=0
+				while [ $i -lt 20 ] && [ ! -d /sys/class/bluetooth/hci0 ]; do $BB sleep 1; i=$((i + 1)); done
+				say "bluetooth hci0 $([ -d /sys/class/bluetooth/hci0 ] && echo up || echo missing)"
+			fi
+		fi
 	fi
 ) &
 

@@ -1,3 +1,620 @@
+diff --git a/echod/internal/component/all/all.go b/echod/internal/component/all/all.go
+index 12d36fb0..8deb6250 100644
+--- a/echod/internal/component/all/all.go
++++ b/echod/internal/component/all/all.go
+@@ -40,6 +40,7 @@ import (
+ 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/home"
+ 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/improv"
+ 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/light"
++	_ "github.com/HuskerMinion/techo5/echod/internal/feature/linein"
+ 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/localnames"
+ 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/maintenance"
+ 	_ "github.com/HuskerMinion/techo5/echod/internal/feature/media"
+diff --git a/echod/internal/component/all/all_test.go b/echod/internal/component/all/all_test.go
+index 3447a4db..0bc6bf6e 100644
+--- a/echod/internal/component/all/all_test.go
++++ b/echod/internal/component/all/all_test.go
+@@ -390,7 +390,9 @@ func TestEveryComponentStillRegisters(t *testing.T) {
+ 
+ 	want := slices.DeleteFunc(slices.Clone(registered), func(id string) bool { return slices.Contains(notOnThisDevice, id) })
+ 	want = append(want, deviceSpecific...)
+-	want = slices.DeleteFunc(want, func(id string) bool { return slices.Contains(ifTabletReads, id) })
++	want = slices.DeleteFunc(want, func(id string) bool {
++		return slices.Contains(ifTabletReads, id) || slices.Contains(buildMissing, id)
++	})
+ 	slices.Sort(want)
+ 	if !slices.Equal(got, want) {
+ 		t.Errorf("registered entities changed\n got: %s\nwant: %s",
+diff --git a/echod/internal/component/all/build_octave_test.go b/echod/internal/component/all/build_octave_test.go
+new file mode 100644
+index 00000000..e9dc8fb9
+--- /dev/null
++++ b/echod/internal/component/all/build_octave_test.go
+@@ -0,0 +1,7 @@
++//go:build dot && octave
++
++package all
++
++// buildMissing are registered in the generic Dot inventory but absent from an octave build:
++// the octave chain has no speaker gain control, and no release channel is published yet.
++var buildMissing = []string{"speaker_gain", "update_channel"}
+diff --git a/echod/internal/component/all/build_other_test.go b/echod/internal/component/all/build_other_test.go
+new file mode 100644
+index 00000000..92119050
+--- /dev/null
++++ b/echod/internal/component/all/build_other_test.go
+@@ -0,0 +1,5 @@
++//go:build !(dot && octave)
++
++package all
++
++var buildMissing []string
+diff --git a/echod/internal/config/speaker.go b/echod/internal/config/speaker.go
+index f30c95cb..660a1b80 100644
+--- a/echod/internal/config/speaker.go
++++ b/echod/internal/config/speaker.go
+@@ -43,6 +43,10 @@ type Speaker struct {
+ 	Bass   float64 `json:"bass,omitempty"`
+ 	Treble float64 `json:"treble,omitempty"`
+ 
++	// RoomPlacement chooses the stock RoomEQ filter in the Echo Studio's five-driver chain:
++	// "Corner", "Wall" (the default when empty) or "Freespace" (bypass). Other boards ignore it.
++	RoomPlacement string `json:"room_placement,omitempty"`
++
+ 	// ASPChosen is whether anybody ever set ASP themselves. Without it a saved false cannot be told
+ 	// from a device that was never able to tune: every unit that ran a build whose tuning would not
+ 	// load had false written back to it by the settling below, and would stay untuned forever after
+@@ -183,6 +187,10 @@ func (w SpeakerWriter) Treble(v float64) error {
+ 	return w.st.Update(func(c *Config) { c.Speaker.Treble = v })
+ }
+ 
++func (w SpeakerWriter) RoomPlacement(v string) error {
++	return w.st.Update(func(c *Config) { c.Speaker.RoomPlacement = v })
++}
++
+ func (w SpeakerWriter) NoBluetoothVolume(v bool) error {
+ 	return w.st.Update(func(c *Config) { c.Speaker.NoBluetoothVolume = v })
+ }
+diff --git a/echod/internal/config/streaming.go b/echod/internal/config/streaming.go
+index 37d6e782..ce3479d8 100644
+--- a/echod/internal/config/streaming.go
++++ b/echod/internal/config/streaming.go
+@@ -33,6 +33,11 @@ type Streaming struct {
+ 	// SpotifyNormalize evens out the loudness from song to song, as the Spotify app's own "Normalize
+ 	// volume" does (librespot's volume normalization). Off, as it comes.
+ 	SpotifyNormalize bool `json:"spotify_normalize,omitempty"`
++
++	// LineInOff turns the Echo Studio's 3.5 mm line-in pass-through off (feature/linein). Off, the
++	// zero value and a file from before the setting, is on: a source plugged into the jack plays
++	// through the speaker while nothing else is playing.
++	LineInOff bool `json:"line_in_off,omitempty"`
+ }
+ 
+ // SpotifyBitrates are the qualities Spotify offers, in kbit/s, the first the one a new device uses.
+@@ -82,3 +87,8 @@ func (w StreamingWriter) SpotifyBitrate(v int) error {
+ func (w StreamingWriter) SpotifyNormalize(v bool) error {
+ 	return w.st.Update(func(c *Config) { c.Streaming.SpotifyNormalize = v })
+ }
++
++// LineIn enables or disables the 3.5 mm line-in pass-through.
++func (w StreamingWriter) LineIn(on bool) error {
++	return w.st.Update(func(c *Config) { c.Streaming.LineInOff = !on })
++}
+diff --git a/echod/internal/feature/linein/linein.go b/echod/internal/feature/linein/linein.go
+new file mode 100644
+index 00000000..962da818
+--- /dev/null
++++ b/echod/internal/feature/linein/linein.go
+@@ -0,0 +1,367 @@
++//go:build dot && octave
++
++// Package linein plays the Echo Studio's 3.5 mm analog line-in through the speaker as a received
++// track, the way Bluetooth, AirPlay and DLNA play. The capture is card 0 device 2
++// (MultiMedia1_Capture, the VUL front end linked to the CS42526 ADC in octave.c). It watches the
++// input for a signal, starts playback on the first real level while the speaker is free, and ends
++// the track after the source goes quiet.
++//
++// The switch in Home Assistant, and the same switch in state.json (Streaming.LineInOff), turns the
++// watcher off; the default is on because a cable plugged into the jack is already a deliberate act.
++package linein
++
++import (
++	"context"
++	"errors"
++	"log/slog"
++	"math"
++	"os"
++	"sync"
++	"time"
++
++	esphome "github.com/ygelfand/go-esphome-device"
++
++	"github.com/HuskerMinion/techo5/echod/internal/component"
++	"github.com/HuskerMinion/techo5/echod/internal/config"
++	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
++	"github.com/HuskerMinion/techo5/echod/internal/layout"
++	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
++	"github.com/HuskerMinion/techo5/echod/internal/service"
++)
++
++const (
++	// Name is the received track's name, shown on Now Playing and in Home Assistant.
++	Name = "Line In"
++
++	card = 0
++	// MultiMedia1_Capture is the VUL front end linked to the CS42526 ADC in octave.c, reached
++	// through O09 I03 Switch, O10 I04 Switch and AIN Mux on EXT ADC.
++	captureDevice = 2
++	rate          = 48000
++	channels      = 2
++	period        = 1024
++	periods       = 4
++
++	// signalThreshold is the RMS of int16 samples that counts as a live source, about -60 dBFS.
++	// The CS42526 ADC noise floor at the gain below is around -78 dBFS RMS at the capture device.
++	signalThreshold = 0.001
++	// startBlocks is how many consecutive loud blocks start playback (about 64 ms at 48 kHz).
++	startBlocks = 3
++	// quietLimit ends the track after about 2.5 s without a live signal.
++	quietLimit = 120
++	// adcGain is the CS42526 ADC Gain control index: 15 is 0 dB and 30 is the +15 dB maximum.
++	// The stock mixer_paths.xml starts at 20 (+5 dB); a phone or portable source into this jack
++	// measured around -50 dBFS RMS at 0 dB, so the feature takes the full ADC gain.
++	adcGain = 30
++	// inputBoostDB is a fixed digital boost after the ADC. At the ADC gain above, the measured
++	// music at 0 dB ADC gain becomes about -20 dBFS RMS, close to streaming playback at the same
++	// volume step. limitBlock turns the boost down block by block when a hotter source would
++	// otherwise clip.
++	inputBoostDB = 15.0
++	// limitCeiling is the peak a block is allowed to reach after the boost, about -0.45 dBFS.
++	limitCeiling = 0.95
++	// limitRelease is how quickly the limiter returns toward the full boost on quiet blocks.
++	// Attack is immediate: the peak of the block being written sets its gain before samples go out.
++	limitRelease = 0.08
++	// startupSkip ignores the first blocks after the capture opens, while the stream starts and
++	// the ADC settles. The startup transient stays below signalThreshold at the gain above, but
++	// skipping it keeps a quiet jack from looking live.
++	startupSkip = 250 * time.Millisecond
++	// writeWait bounds one block's wait for the media stream to read its pipe. A full pipe means
++	// the speaker is holding the track (a voice reply or a pause), so the block is dropped.
++	writeWait = 250 * time.Millisecond
++)
++
++var errLineInOff = errors.New("line in switched off")
++
++var (
++	once   sync.Once
++	shared *Feature
++)
++
++func init() {
++	if !layout.Octave() {
++		return
++	}
++	component.Register(component.Device, Get(), component.Order(75),
++		component.Supervise(service.Restart(2*time.Second, 30*time.Second)))
++}
++
++// Feature is the line-in watcher and its switch.
++type Feature struct {
++	lineIn *esphome.Switch
++	wake   chan struct{}
++}
++
++// Get returns the one line-in feature.
++func Get() *Feature {
++	once.Do(func() {
++		shared = &Feature{wake: make(chan struct{}, 1)}
++		shared.lineIn = &esphome.Switch{
++			Base: esphome.Base{
++				ObjectID: "line_in",
++				Name:     "Line in",
++				Icon:     "mdi:audio-input",
++				Category: esphome.CategoryConfig,
++			},
++			OnCommand: shared.SetLineIn,
++		}
++	})
++	return shared
++}
++
++func (f *Feature) Name() string { return "line in" }
++
++// Entities is the pass-through switch.
++func (f *Feature) Entities() []esphome.Entity {
++	return []esphome.Entity{f.lineIn}
++}
++
++// Restore puts the switch back the way the device was left. LineInOff's zero value is on.
++func (f *Feature) Restore(c config.Config) {
++	f.lineIn.Set(!c.Streaming.LineInOff)
++}
++
++// SetLineIn is the switch, from Home Assistant or the setup page.
++func (f *Feature) SetLineIn(on bool) {
++	if err := config.Set().Streaming().LineIn(on); err != nil {
++		slog.Error("saving a setting failed", "setting", f.lineIn.ObjectID, "err", err)
++		f.lineIn.Set(!on)
++		return
++	}
++	f.lineIn.Set(on)
++	slog.Info("setting changed", "setting", f.lineIn.ObjectID, "using", on)
++	select {
++	case f.wake <- struct{}{}:
++	default:
++	}
++}
++
++// Run watches the jack while the switch is on, reopening the capture after any error.
++func (f *Feature) Run(ctx context.Context) error {
++	for ctx.Err() == nil {
++		if !f.lineIn.Get() {
++			select {
++			case <-ctx.Done():
++				return nil
++			case <-f.wake:
++			}
++			continue
++		}
++		err := f.watch(ctx)
++		if ctx.Err() != nil {
++			return nil
++		}
++		if err != nil && !errors.Is(err, errLineInOff) {
++			slog.Warn("line in: capture stopped", "err", err)
++		}
++		select {
++		case <-ctx.Done():
++			return nil
++		case <-f.wake:
++		case <-time.After(5 * time.Second):
++		}
++	}
++	return nil
++}
++
++// watch holds the capture open, plays a live source as a received track, and returns when the
++// switch is turned off, the capture fails, or ctx ends.
++func (f *Feature) watch(ctx context.Context) error {
++	m, err := alsa.OpenMixer(card)
++	if err != nil {
++		return err
++	}
++	defer m.Close()
++	setup(m)
++
++	cap, err := alsa.Open(card, captureDevice, alsa.Config{
++		Channels:   channels,
++		Rate:       rate,
++		Format:     alsa.FormatS16_LE,
++		Bits:       16,
++		PeriodSize: period,
++		Periods:    periods,
++	})
++	if err != nil {
++		return err
++	}
++	defer cap.Close()
++	slog.Info("line in: listening", "card", card, "device", captureDevice)
++
++	buf := make([]byte, period*channels*2)
++	var writer *os.File
++	active, suppressed := false, false
++	above, quiet := 0, 0
++	grace := time.Now().Add(startupSkip)
++	boost := float32(math.Pow(10, inputBoostDB/20))
++	stop := func(why string) {
++		if writer != nil {
++			_ = writer.Close()
++			writer = nil
++		}
++		if active {
++			active = false
++			slog.Info("line in: track ended", "why", why)
++		}
++		quiet = 0
++	}
++	defer stop("capture closed")
++
++	for ctx.Err() == nil {
++		if !f.lineIn.Get() {
++			stop("switched off")
++			return errLineInOff
++		}
++		n, err := cap.Read(buf)
++		if err != nil {
++			if errors.Is(err, alsa.ErrOverrun) {
++				continue
++			}
++			return err
++		}
++		if n < 4 || time.Now().Before(grace) {
++			continue
++		}
++		loud := rms(buf[:n]) >= signalThreshold
++		if loud {
++			above++
++			quiet = 0
++			suppressed = false
++		} else {
++			above = 0
++			if active {
++				quiet++
++			}
++			if suppressed {
++				quiet++
++				if quiet >= quietLimit {
++					suppressed = false
++					quiet = 0
++				}
++			}
++		}
++		if !active {
++			if above < startBlocks || suppressed {
++				continue
++			}
++			if playing, _ := media.Get().Playing(); playing {
++				continue
++			}
++			r, w, perr := os.Pipe()
++			if perr != nil {
++				return perr
++			}
++			writer = w
++			active = true
++			quiet = 0
++			slog.Info("line in: signal detected; playing")
++			media.Get().PlayReceived(Name, r, rate, channels)
++			continue
++		}
++		if quiet >= quietLimit {
++			stop("source quiet")
++			continue
++		}
++		if writer == nil {
++			continue
++		}
++		limitBlock(buf[:n], &boost)
++		_ = writer.SetWriteDeadline(time.Now().Add(writeWait))
++		if _, werr := writer.Write(buf[:n]); werr != nil {
++			if errors.Is(werr, os.ErrDeadlineExceeded) {
++				// The media stream is not reading right now (a reply or a pause); drop this block
++				// instead of blocking the capture or ending the track.
++				continue
++			}
++			// The receiver closed its end: the speaker moved to another source, or someone
++			// stopped the track. Stay quiet until the line source itself goes quiet.
++			stop("speaker taken")
++			suppressed = true
++			above, quiet = 0, 0
++		}
++	}
++	return nil
++}
++
++// setup writes the line-in routing controls. AIN Mux EXT ADC selects the CS42526 I2S capture
++// inputs; O09 I03 Switch and O10 I04 Switch carry them to the VUL capture DMA hw:0,2 reads.
++func setup(m *alsa.Mixer) {
++	for _, c := range []struct {
++		name string
++		v    uint32
++	}{
++		{"Aux_Audio_Enable", 1},
++		{"CS42526 SHUTDOWN", 0},
++		{"O09 I03 Switch", 1},
++		{"O10 I04 Switch", 1},
++		{"CS42526 ADC Gain", adcGain},
++	} {
++		ctl, err := m.Lookup(c.name)
++		if err != nil {
++			slog.Debug("line in: mixer control not on this unit", "control", c.name)
++			continue
++		}
++		if err := m.Set(ctl, c.v); err != nil {
++			slog.Warn("line in: mixer write failed", "control", c.name, "err", err)
++		}
++	}
++	if err := m.SetEnum("AIN Mux", "EXT ADC"); err != nil {
++		slog.Warn("line in: AIN Mux", "err", err)
++	}
++}
++
++// limitBlock applies the line-in boost with a per-block peak limiter. The block's own peak
++// decides how far the gain must come down before any sample is written, so transients cannot
++// clip; quiet blocks let the gain return toward the full boost. pcm is modified in place.
++func limitBlock(pcm []byte, gain *float32) {
++	maxGain := float32(math.Pow(10, inputBoostDB/20))
++	var peak float32
++	for i := 0; i+1 < len(pcm); i += 2 {
++		v := float32(int16(uint16(pcm[i])|uint16(pcm[i+1])<<8)) / 32768
++		if v < 0 {
++			v = -v
++		}
++		if v > peak {
++			peak = v
++		}
++	}
++	want := maxGain
++	if peak*maxGain > limitCeiling {
++		want = limitCeiling / peak
++	}
++	if want < *gain {
++		*gain = want
++	} else {
++		*gain += (want - *gain) * limitRelease
++	}
++	g := *gain
++	for i := 0; i+1 < len(pcm); i += 2 {
++		v := float32(int16(uint16(pcm[i])|uint16(pcm[i+1])<<8)) * g
++		if v > 32767 {
++			v = 32767
++		} else if v < -32767 {
++			v = -32767
++		}
++		s := int16(v)
++		pcm[i] = byte(s)
++		pcm[i+1] = byte(uint16(s) >> 8)
++	}
++}
++
++func rms(pcm []byte) float64 {
++	if len(pcm) < 2 {
++		return 0
++	}
++	var sum float64
++	var count int
++	for i := 0; i+1 < len(pcm); i += 2 {
++		v := float64(int16(uint16(pcm[i])|uint16(pcm[i+1])<<8)) / 32768
++		sum += v * v
++		count++
++	}
++	if count == 0 {
++		return 0
++	}
++	return math.Sqrt(sum / float64(count))
++}
+diff --git a/echod/internal/feature/linein/linein_other.go b/echod/internal/feature/linein/linein_other.go
+new file mode 100644
+index 00000000..6af85c50
+--- /dev/null
++++ b/echod/internal/feature/linein/linein_other.go
+@@ -0,0 +1,4 @@
++//go:build !dot || !octave
++
++// Package linein is empty on devices without the Echo Studio's CS42526 line-in capture path.
++package linein
+diff --git a/echod/internal/feature/media/player.go b/echod/internal/feature/media/player.go
+index 0a54eafc..73350c37 100644
+--- a/echod/internal/feature/media/player.go
++++ b/echod/internal/feature/media/player.go
+@@ -79,6 +79,7 @@ type Player struct {
+ 	// stereo plays athena's two internal speakers in stereo; there only on a board that can.
+ 	stereo       *esphome.Switch
+ 	bass, treble *esphome.Number
++	room         *esphome.Select // RoomEQ placement, octave only
+ 	gain         *esphome.Number
+ 	gainApply    func(int) error
+ 	gainMu       sync.Mutex
+@@ -273,6 +274,12 @@ func Get() *Player {
+ }
+ 
+ func build() *Player {
++	// The octave port puts Bass and Treble on the main device card so they are easy to find; other
++	// boards keep them under the device's Configuration section.
++	toneCategory := esphome.CategoryConfig
++	if layout.Octave() {
++		toneCategory = esphome.CategoryNone
++	}
+ 	p := &Player{
+ 		sleep: newSleeper(),
+ 		mp: &esphome.MediaPlayer{
+@@ -362,7 +369,7 @@ func build() *Player {
+ 				ObjectID: "bass",
+ 				Name:     "Bass",
+ 				Icon:     "mdi:tune-vertical",
+-				Category: esphome.CategoryConfig,
++				Category: toneCategory,
+ 			},
+ 			Min: -asp.ToneRange, Max: asp.ToneRange, Step: 1, Unit: "dB",
+ 			Mode: esphome.NumberBox,
+@@ -372,7 +379,7 @@ func build() *Player {
+ 				ObjectID: "treble",
+ 				Name:     "Treble",
+ 				Icon:     "mdi:tune-vertical",
+-				Category: esphome.CategoryConfig,
++				Category: toneCategory,
+ 			},
+ 			Min: -asp.ToneRange, Max: asp.ToneRange, Step: 1, Unit: "dB",
+ 			Mode: esphome.NumberBox,
+@@ -410,6 +417,17 @@ func build() *Player {
+ 			},
+ 		},
+ 	}
++	if layout.Octave() {
++		p.room = &esphome.Select{
++			Base: esphome.Base{
++				ObjectID: "room_placement",
++				Name:     "Room placement",
++				Icon:     "mdi:sofa",
++				Category: esphome.CategoryConfig,
++			},
++			Options: asp.RoomChoices(),
++		}
++	}
+ 	p.quiet = newQuiet()
+ 	p.night = newNight()
+ 	p.voiceVol = newLaneOffset("voice_volume", "Voice volume", "mdi:account-voice")
+@@ -451,6 +469,10 @@ func build() *Player {
+ 	if speaker.HasJack {
+ 		bases = append(bases, &p.output.Base)
+ 	}
++	if p.room != nil {
++		p.room.OnCommand = p.SetRoomPlacement
++		bases = append(bases, &p.room.Base)
++	}
+ 	for _, sel := range p.layers {
+ 		bases = append(bases, &sel.Base)
+ 	}
+@@ -729,6 +751,9 @@ func (p *Player) Entities() []esphome.Entity {
+ 	if speaker.HasJack {
+ 		out = append(out, p.output)
+ 	}
++	if p.room != nil {
++		out = append(out, p.room)
++	}
+ 	if speaker.Get().CanStereo() {
+ 		out = append(out, p.stereo)
+ 	}
+@@ -750,6 +775,33 @@ func OutputChoices() []string {
+ func (p *Player) Output() string          { return p.output.Get() }
+ func (p *Player) SetOutput(choice string) { p.output.OnCommand(choice) }
+ 
++// RoomPlacement is the RoomEQ placement chosen for the Echo Studio, empty on other boards.
++func (p *Player) RoomPlacement() string {
++	if p.room == nil {
++		return ""
++	}
++	return p.room.Get()
++}
++
++// SetRoomPlacement chooses the stock RoomEQ placement on the Echo Studio and saves it.
++func (p *Player) SetRoomPlacement(choice string) {
++	if p.room == nil {
++		return
++	}
++	room := asp.CanonicalRoom(choice)
++	if room == "" {
++		return
++	}
++	if err := config.Set().Speaker().RoomPlacement(room); err != nil {
++		slog.Error("saving a setting failed", "setting", p.room.ObjectID, "err", err)
++		p.room.Set(p.room.Get())
++		return
++	}
++	p.room.Set(room)
++	speaker.Get().SetRoomPlacement(room)
++	slog.Info("setting changed", "setting", p.room.ObjectID, "using", room)
++}
++
+ // QuietChoices are the Quiet hours choices, as Home Assistant lists them, Off first; Quiet is the one
+ // in force, and SetQuiet chooses one, as Home Assistant does.
+ func (p *Player) QuietChoices() []string { return p.quiet.Options }
+@@ -861,6 +913,15 @@ func (p *Player) Restore(c config.Config) {
+ 	p.treble.Set(float32(c.Speaker.Treble))
+ 	p.applyTone()
+ 	slog.Info("restored", "what", "tone", "bass", c.Speaker.Bass, "treble", c.Speaker.Treble)
++	if p.room != nil {
++		room := asp.CanonicalRoom(c.Speaker.RoomPlacement)
++		if room == "" {
++			room = asp.RoomWall
++		}
++		p.room.Set(room)
++		speaker.Get().SetRoomPlacement(room)
++		slog.Info("restored", "what", p.room.ObjectID, "using", room)
++	}
+ }
+ 
+ // applyTone hands the speaker what the two numbers say.
 diff --git a/echod/internal/hardware/led/led.go b/echod/internal/hardware/led/led.go
 index cadb6992..9aa8c560 100644
 --- a/echod/internal/hardware/led/led.go
@@ -189,16 +806,20 @@ index 3011d50a..e0f9fa15 100644
  
 diff --git a/echod/internal/hardware/mic/device_octave.go b/echod/internal/hardware/mic/device_octave.go
 new file mode 100644
-index 00000000..6f5dfb7c
+index 00000000..f9b5574d
 --- /dev/null
 +++ b/echod/internal/hardware/mic/device_octave.go
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,270 @@
 +//go:build dot && octave
 +
 +package mic
 +
 +import (
++	"fmt"
 +	"log/slog"
++	"os"
++	"strconv"
++	"strings"
 +
 +	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 +	"github.com/HuskerMinion/techo5/echod/internal/lib/echoref"
@@ -260,7 +881,70 @@ index 00000000..6f5dfb7c
 +	return withSoftRef(c), nil
 +}
 +
-+func init() { routeInputsHook = routeInputsOctave }
++func init() {
++	routeInputsHook = routeInputsOctave
++	loadMicCalibration()
++	calibrateSample = micCalSample
++}
++
++// The factory microphone trims live in IDME as /proc/idme/miccal.0 .. miccal.6, one per input
++// channel, in Q14 fixed point with 16384 (0 dB) as the default (asp.cfg, "Mics" / "Calibration").
++// The values are device-specific and are read at run time, never stored in the image or repo.
++const micCalDefault = 16384
++
++var micCalTrim [Mics]int32
++
++func loadMicCalibration() {
++	read := 0
++	for i := range Mics {
++		micCalTrim[i] = micCalDefault
++		b, err := os.ReadFile(fmt.Sprintf("/proc/idme/miccal.%d", i))
++		if err != nil {
++			continue
++		}
++		v, ok := parseMicCal(b)
++		if !ok {
++			continue
++		}
++		micCalTrim[i] = v
++		read++
++	}
++	if read == 0 {
++		slog.Info("microphone calibration unavailable; using unity trim")
++		return
++	}
++	slog.Info("microphone calibration loaded", "source", "/proc/idme/miccal", "mics", read)
++}
++
++// parseMicCal reads one IDME miccal value. The proc attribute ends with a NUL byte on this
++// kernel, so trailing NULs are trimmed along with whitespace; values outside a sane +/-12 dB
++// trim range are ignored and leave unity in place.
++func parseMicCal(b []byte) (int32, bool) {
++	v, err := strconv.Atoi(strings.Trim(string(b), " \t\r\n\x00"))
++	if err != nil || v < 4096 || v > 65536 {
++		return 0, false
++	}
++	return int32(v), true
++}
++
++// micCalSample applies one channel's Q14 factory trim with rounding and 16-bit saturation.
++func micCalSample(ch int, s int16) int16 {
++	if ch < 0 || ch >= Mics {
++		return s
++	}
++	cal := micCalTrim[ch]
++	if cal == 0 || cal == micCalDefault {
++		return s
++	}
++	v := (int32(s)*cal + micCalDefault/2) >> 14
++	if v > 32767 {
++		return 32767
++	}
++	if v < -32768 {
++		return -32768
++	}
++	return int16(v)
++}
 +
 +// routeInputsOctave writes the capture controls that are not the analog gain. The full stock
 +// mixer_paths.xml initialisation is also applied by the octave boot script before echod starts; these
@@ -423,10 +1107,48 @@ index 24cae68c..feeddf37 100644
  	if err != nil {
  		slog.Error("selecting microphone mixer failed", "err", err)
 diff --git a/echod/internal/hardware/mic/mic.go b/echod/internal/hardware/mic/mic.go
-index 5520a287..122958a7 100644
+index 5520a287..c4d05a72 100644
 --- a/echod/internal/hardware/mic/mic.go
 +++ b/echod/internal/hardware/mic/mic.go
-@@ -710,6 +710,11 @@ func Mono(raw []byte) []int16 {
+@@ -382,6 +382,11 @@ func (s *Source) ListenRaw() (<-chan []byte, func()) {
+ 	}
+ }
+ 
++// calibrateSample trims one microphone sample by the unit's own sensitivity calibration. Boards
++// whose factory values are readable set it in init; nil leaves the capture untouched. The playback
++// reference is not calibrated, only the microphones.
++var calibrateSample func(ch int, v int16) int16
++
+ // Decode splits an interleaved frame into one slice per microphone, narrowed to 16 bits.
+ func Decode(raw []byte) [][]int16 { return decode(raw, 0, Mics) }
+ 
+@@ -402,7 +407,11 @@ func decode(raw []byte, first, n int) [][]int16 {
+ 		off := f * frameBytes
+ 		for c := range out {
+ 			at := off + (first+c)*3
+-			out[c][f] = int16(audio.DecodeS24LE3(raw[at:at+3]) >> 8)
++			v := int16(audio.DecodeS24LE3(raw[at:at+3]) >> 8)
++			if first == 0 && calibrateSample != nil {
++				v = calibrateSample(c, v)
++			}
++			out[c][f] = v
+ 		}
+ 	}
+ 	return out
+@@ -702,7 +711,11 @@ func Mono(raw []byte) []int16 {
+ 	out := make([]int16, len(raw)/frameBytes)
+ 	for i := range out {
+ 		o := i*frameBytes + CenterMic*3
+-		out[i] = int16(audio.DecodeS24LE3(raw[o:o+3]) >> 8)
++		v := int16(audio.DecodeS24LE3(raw[o:o+3]) >> 8)
++		if calibrateSample != nil {
++			v = calibrateSample(CenterMic, v)
++		}
++		out[i] = v
+ 	}
+ 	return out
+ }
+@@ -710,6 +723,11 @@ func Mono(raw []byte) []int16 {
  func captureDevice() (int, int, alsa.Config, error) {
  	cfg := alsa.Config{Channels: Channels, Rate: Rate, Format: alsa.FormatS24_3LE,
  		Bits: Bits, PeriodSize: period, Periods: periods}
@@ -438,10 +1160,78 @@ index 5520a287..122958a7 100644
  	if layout.Board == "cronos" {
  		card, device, found, err := alsa.FindPCM("mt8163cronos", "Microphones", true)
  		if err != nil {
+diff --git a/echod/internal/hardware/mic/miccal_octave_test.go b/echod/internal/hardware/mic/miccal_octave_test.go
+new file mode 100644
+index 00000000..c9f96339
+--- /dev/null
++++ b/echod/internal/hardware/mic/miccal_octave_test.go
+@@ -0,0 +1,52 @@
++//go:build dot && octave
++
++package mic
++
++import "testing"
++
++func TestParseMicCal(t *testing.T) {
++	for _, tc := range []struct {
++		in   string
++		want int32
++		ok   bool
++	}{
++		{"16581\n", 16581, true},
++		{"16581\x00", 16581, true},
++		{" 15391\r\n", 15391, true},
++		{"0\x00", 0, false},
++		{"999999\x00", 0, false},
++		{"bad", 0, false},
++	} {
++		got, ok := parseMicCal([]byte(tc.in))
++		if ok != tc.ok || got != tc.want {
++			t.Errorf("parseMicCal(%q) = %d, %v; want %d, %v", tc.in, got, ok, tc.want, tc.ok)
++		}
++	}
++}
++
++func TestMicCalibrationQ14Trim(t *testing.T) {
++	old := micCalTrim
++	defer func() { micCalTrim = old }()
++	micCalTrim = [Mics]int32{}
++	for i := range micCalTrim {
++		micCalTrim[i] = micCalDefault
++	}
++	micCalTrim[0] = 16384 + 1638 // +1 dB, roughly 1638 in Q14
++	micCalTrim[1] = 16384 - 1638 // -1 dB
++
++	if got := micCalSample(0, 10000); got <= 10000 || got > 11200 {
++		t.Errorf("+1 dB trim gave %d, want slightly above 10000", got)
++	}
++	if got := micCalSample(1, 10000); got >= 10000 || got < 9000 {
++		t.Errorf("-1 dB trim gave %d, want slightly below 10000", got)
++	}
++	if got := micCalSample(2, 1234); got != 1234 {
++		t.Errorf("unity trim changed 1234 to %d", got)
++	}
++	if got := micCalSample(0, 32767); got != 32767 {
++		t.Errorf("trimmed full scale = %d, want clamp at 32767", got)
++	}
++	if got := micCalSample(0, -32768); got != -32768 {
++		t.Errorf("positive trim of negative full scale = %d, want clamp at -32768", got)
++	}
++}
 diff --git a/echod/internal/hardware/mic/near_levels_dot.go b/echod/internal/hardware/mic/near_levels_dot.go
 index 37e9dfdb..222b28ea 100644
 --- a/echod/internal/hardware/mic/near_levels_dot.go
 +++ b/echod/internal/hardware/mic/near_levels_dot.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package mic
+ 
+diff --git a/echod/internal/hardware/mic/near_levels_dot_test.go b/echod/internal/hardware/mic/near_levels_dot_test.go
+index 1155240e..0e64f610 100644
+--- a/echod/internal/hardware/mic/near_levels_dot_test.go
++++ b/echod/internal/hardware/mic/near_levels_dot_test.go
 @@ -1,4 +1,4 @@
 -//go:build dot && !donut && !cannoli
 +//go:build dot && !donut && !cannoli && !octave
@@ -458,6 +1248,55 @@ index 1e5b14b8..257ee3c1 100644
  
  package mic
  
+diff --git a/echod/internal/hardware/mic/near_levels_other_test.go b/echod/internal/hardware/mic/near_levels_other_test.go
+index e4899166..398e8a4c 100644
+--- a/echod/internal/hardware/mic/near_levels_other_test.go
++++ b/echod/internal/hardware/mic/near_levels_other_test.go
+@@ -1,4 +1,4 @@
+-//go:build !dot || donut || cannoli
++//go:build !dot || donut || cannoli || octave
+ 
+ package mic
+ 
+diff --git a/echod/internal/hardware/mic/reference_follows_dot_test.go b/echod/internal/hardware/mic/reference_follows_dot_test.go
+index 81617cbe..1ea99198 100644
+--- a/echod/internal/hardware/mic/reference_follows_dot_test.go
++++ b/echod/internal/hardware/mic/reference_follows_dot_test.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package mic
+ 
+diff --git a/echod/internal/hardware/mic/reference_follows_octave_test.go b/echod/internal/hardware/mic/reference_follows_octave_test.go
+new file mode 100644
+index 00000000..5964d3f1
+--- /dev/null
++++ b/echod/internal/hardware/mic/reference_follows_octave_test.go
+@@ -0,0 +1,23 @@
++//go:build dot && octave
++
++package mic
++
++import (
++	"testing"
++
++	"github.com/HuskerMinion/techo5/echod/internal/lib/echoref"
++)
++
++func TestOctaveReferenceFollowsTheLoopback(t *testing.T) {
++	was := echoref.InUse()
++	defer echoref.Use(was)
++
++	echoref.Use(false)
++	if !boardReferenceFollows() {
++		t.Error("the card loopback should count as following the speaker")
++	}
++	echoref.Use(true)
++	if boardReferenceFollows() {
++		t.Error("the software reference should not count as following the speaker")
++	}
++}
 diff --git a/echod/internal/hardware/privacy/platform_donut.go b/echod/internal/hardware/privacy/platform_donut.go
 index a15ba592..d371b2e1 100644
 --- a/echod/internal/hardware/privacy/platform_donut.go
@@ -478,6 +1317,34 @@ index e7248186..028971b0 100644
  
  package privacy
  
+diff --git a/echod/internal/hardware/speaker/format.go b/echod/internal/hardware/speaker/format.go
+index 8557c2e1..02a5c0a0 100644
+--- a/echod/internal/hardware/speaker/format.go
++++ b/echod/internal/hardware/speaker/format.go
+@@ -6,8 +6,21 @@ package speaker
+ // the output moves between them (Run).
+ type cardFormat struct {
+ 	rate, bits int
+-	open       []kctl
++	// channels overrides the two-channel layout on a board whose card takes more (the Echo Studio's
++	// five drivers on six channels). Zero is Channels.
++	channels int
++	open     []kctl
+ }
+ 
+ // same is whether g opens the device as f does, so that a change of output needs no new stream.
+-func (f cardFormat) same(g cardFormat) bool { return f.rate == g.rate && f.bits == g.bits }
++func (f cardFormat) same(g cardFormat) bool {
++	return f.rate == g.rate && f.bits == g.bits && f.channels == g.channels
++}
++
++// channelsFor is the stream's channel count: f.channels when the board names one, else two.
++func channelsFor(f cardFormat) int {
++	if f.channels > 0 {
++		return f.channels
++	}
++	return Channels
++}
 diff --git a/echod/internal/hardware/speaker/format_default.go b/echod/internal/hardware/speaker/format_default.go
 index 781aefa5..34dc2b13 100644
 --- a/echod/internal/hardware/speaker/format_default.go
@@ -485,6 +1352,36 @@ index 781aefa5..34dc2b13 100644
 @@ -1,4 +1,4 @@
 -//go:build !panel && !(dot && (donut || cannoli))
 +//go:build !panel && !(dot && (donut || cannoli || octave))
+ 
+ package speaker
+ 
+diff --git a/echod/internal/hardware/speaker/gain_dot_test.go b/echod/internal/hardware/speaker/gain_dot_test.go
+index 84891911..8ed7ec53 100644
+--- a/echod/internal/hardware/speaker/gain_dot_test.go
++++ b/echod/internal/hardware/speaker/gain_dot_test.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package speaker
+ 
+diff --git a/echod/internal/hardware/speaker/idleafter_dot_test.go b/echod/internal/hardware/speaker/idleafter_dot_test.go
+index 1b925e6a..f295f816 100644
+--- a/echod/internal/hardware/speaker/idleafter_dot_test.go
++++ b/echod/internal/hardware/speaker/idleafter_dot_test.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package speaker
+ 
+diff --git a/echod/internal/hardware/speaker/idleafter_other_test.go b/echod/internal/hardware/speaker/idleafter_other_test.go
+index e60cbbdd..e0bec6e2 100644
+--- a/echod/internal/hardware/speaker/idleafter_other_test.go
++++ b/echod/internal/hardware/speaker/idleafter_other_test.go
+@@ -1,4 +1,4 @@
+-//go:build !dot || donut || cannoli
++//go:build !dot || donut || cannoli || octave
  
  package speaker
  
@@ -498,17 +1395,28 @@ index a79062a9..e20cd406 100644
  
  package speaker
  
+diff --git a/echod/internal/hardware/speaker/paths_dot_test.go b/echod/internal/hardware/speaker/paths_dot_test.go
+index beff3174..c803ce80 100644
+--- a/echod/internal/hardware/speaker/paths_dot_test.go
++++ b/echod/internal/hardware/speaker/paths_dot_test.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package speaker
+ 
 diff --git a/echod/internal/hardware/speaker/paths_octave.go b/echod/internal/hardware/speaker/paths_octave.go
 new file mode 100644
-index 00000000..b8782abc
+index 00000000..69ebf803
 --- /dev/null
 +++ b/echod/internal/hardware/speaker/paths_octave.go
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,200 @@
 +//go:build dot && octave
 +
 +package speaker
 +
 +import (
++	"log/slog"
 +	"math"
 +	"time"
 +
@@ -534,16 +1442,18 @@ index 00000000..b8782abc
 +	hwTrimDB       = 0.0
 +)
 +
-+// Safe hardware output level: CS42526 AOUT volumes are 0.5 dB steps with 255 = 0 dB, so 200 is
-+// -27.5 dB. Echod's software volume curve sits on top; this keeps the speaker quiet even at the top
-+// step and avoids repeating the M2 full-volume beep.
-+const octaveHwVolume = 200
++// Safe hardware output level: CS42526 AOUT volumes are 0.5 dB steps with 255 = 0 dB, so 240 is
++// -7.5 dB. The stock mixer uses 252/254 (near 0 dB); the extra headroom here covers the part of the
++// stock nonlinear ALEX driver protection this port does not reproduce. Echod's software volume
++// curve (the unit's own music_volTab when the tuning loads) sits in front of the DSP.
++const octaveHwVolume = 240
 +
 +var openSequence = []kctl{
 +	{name: "Ext_Speaker_Amp_Mute", value: "On"},
 +	{name: "Ext_Speaker_Amp_Switch", value: "Off"},
 +	{name: "CS42526 SHUTDOWN", level: 0},
 +	{name: "CS42526 Init", level: 1},
++	{name: "Woofer Fault Handler", value: "1"},
 +	{name: "CS42526 Volume Control AOUT1", level: octaveHwVolume},
 +	{name: "CS42526 Volume Control AOUT2", level: octaveHwVolume},
 +	{name: "CS42526 Volume Control AOUT3", level: octaveHwVolume},
@@ -554,6 +1464,7 @@ index 00000000..b8782abc
 +	{name: "Ext_Speaker_Amp_Switch", value: "Off"},
 +	{name: "CS42526 SHUTDOWN", level: 0},
 +	{name: "CS42526 Init", level: 1},
++	{name: "Woofer Fault Handler", value: "1"},
 +	{name: "CS42526 Volume Control AOUT1", level: octaveHwVolume},
 +	{name: "CS42526 Volume Control AOUT2", level: octaveHwVolume},
 +	{name: "CS42526 Volume Control AOUT3", level: octaveHwVolume},
@@ -582,8 +1493,9 @@ index 00000000..b8782abc
 +// VolumeSteps is the number of software volume steps.
 +const VolumeSteps = config.VolumeSteps
 +
-+// octaveCurves use the Dot 3's shape (a quiet bottom, 0 dB at step 30); the CS42526 hardware level
-+// leaves a further -27.5 dB of fixed headroom in front of it.
++// octaveCurves use the Dot 3's shape (a quiet bottom, 0 dB at step 30) as the fallback when the
++// unit's own music_volTab has not loaded; the CS42526 hardware level leaves a further -7.5 dB of
++// fixed headroom in front of it.
 +var octaveCurves = map[Output][VolumeSteps + 1]float64{
 +	OutputSpeaker: {
 +		-90, -55, -51, -47, -43, -39, -35, -31, -27, -23,
@@ -655,9 +1567,35 @@ index 00000000..b8782abc
 +const mayHaveTAS5805M = false
 +const OutputBoost = 1.0
 +
-+// DriverTuning is off for the first port: the Studio's vendor DSP chain is not adopted yet, so
-+// playback is flat (and safe) until measured.
-+const DriverTuning = false
++// DriverTuning is on: the unit's own audio-algorithms describe the five-driver chain, and New
++// loads it with attachOctaveTuning (asp.LoadOctave). If those files are missing, the port falls
++// back to the safe untuned two-channel path.
++const DriverTuning = true
++
++// attachOctaveTuning loads the five-driver chain and its music_volTab. Failure leaves the player
++// on the old safe two-channel path rather than silently driving all five outputs full range.
++func (p *Player) attachOctaveTuning() {
++	o, err := asp.LoadOctave(asp.OctaveDirs)
++	if err != nil {
++		slog.Error("the octave driver tuning is not available, playing untuned", "err", err)
++		return
++	}
++	p.octave = o
++	p.lanes = [][]float32{make([]float32, period), make([]float32, period)}
++	if table := o.VolumeTable(); len(table) == VolumeSteps+1 {
++		var curve [VolumeSteps + 1]float64
++		copy(curve[:], table)
++		p.first = &curve
++		slog.Info("octave speaker volume follows the unit's own music_volTab")
++	}
++	p.tuneDelay = time.Duration(o.Delay()) * time.Second / Rate
++	speakerFormat.channels = asp.OctaveChannels
++	slog.Info("octave driver tuning loaded", "dir", o.Dir(), "driver_eq", o.DriverFiles(),
++		"delay_samples", o.Delay(), "channels", asp.OctaveChannels, "alex_protection", o.ALEXDrivers())
++	for _, note := range o.ALEXNotes() {
++		slog.Warn("octave ALEX protection", "note", note)
++	}
++}
 +
 +var tuningSet *asp.Set
 +
@@ -673,6 +1611,22 @@ index 00000000..b8782abc
 +
 +func withSpeakerGain(seq []kctl, _ Output, _ int) []kctl { return seq }
 +func speakerGainControls(int) []kctl                     { return nil }
+diff --git a/echod/internal/hardware/speaker/paths_octave_stub.go b/echod/internal/hardware/speaker/paths_octave_stub.go
+new file mode 100644
+index 00000000..b786ff5f
+--- /dev/null
++++ b/echod/internal/hardware/speaker/paths_octave_stub.go
+@@ -0,0 +1,10 @@
++//go:build !dot || !octave
++
++package speaker
++
++import "log/slog"
++
++// attachOctaveTuning is only implemented in a build with the octave tag.
++func (p *Player) attachOctaveTuning() {
++	slog.Error("the octave board needs a build with the octave tag; playing without the five-driver tuning")
++}
 diff --git a/echod/internal/hardware/speaker/paths_radar_dot.go b/echod/internal/hardware/speaker/paths_radar_dot.go
 index 4b901994..664d78a1 100644
 --- a/echod/internal/hardware/speaker/paths_radar_dot.go
@@ -683,8 +1637,300 @@ index 4b901994..664d78a1 100644
  
  package speaker
  
+diff --git a/echod/internal/hardware/speaker/paths_radar_dot_test.go b/echod/internal/hardware/speaker/paths_radar_dot_test.go
+index a04508eb..9aa8a4cd 100644
+--- a/echod/internal/hardware/speaker/paths_radar_dot_test.go
++++ b/echod/internal/hardware/speaker/paths_radar_dot_test.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package speaker
+ 
+diff --git a/echod/internal/hardware/speaker/playback_alsa.go b/echod/internal/hardware/speaker/playback_alsa.go
+index 236291d5..82b1dbc0 100644
+--- a/echod/internal/hardware/speaker/playback_alsa.go
++++ b/echod/internal/hardware/speaker/playback_alsa.go
+@@ -74,7 +74,7 @@ func openStream(m *alsa.Mixer, f cardFormat) (*alsa.Playback, error) {
+ 		format = alsa.FormatS24_LE
+ 	}
+ 	cfg := alsa.Config{
+-		Channels:   Channels,
++		Channels:   channelsFor(f),
+ 		Rate:       f.rate,
+ 		Format:     format,
+ 		Bits:       f.bits,
+diff --git a/echod/internal/hardware/speaker/speaker.go b/echod/internal/hardware/speaker/speaker.go
+index 7039b757..4b18ebef 100644
+--- a/echod/internal/hardware/speaker/speaker.go
++++ b/echod/internal/hardware/speaker/speaker.go
+@@ -159,6 +159,10 @@ type Player struct {
+ 	// Mono uses the first lane; athena, which can play stereo, has a second lane and chain for its
+ 	// other driver, so stereo turns on and off while playing (SetStereo).
+ 	tuning *asp.Tuning
++	// octave is the Echo Studio's five-driver chain. It replaces the single-driver chains above;
++	// fill writes its six-channel S16 output into octaveBuf for Run to send to the card.
++	octave    *asp.Octave
++	octaveBuf []byte
+ 	// canStereo is a board with two internal drivers that can play stereo: athena. stereo is whether
+ 	// it does, which starts mono unless speaker.stereo is saved.
+ 	canStereo bool
+@@ -198,6 +202,9 @@ type Player struct {
+ 	tone      atomic.Value // asp.Tone
+ 	addonTone atomic.Value // [asp.MaxTonePeaks]asp.Peak
+ 	applied   asp.Tone
++	// room is the requested RoomEQ placement on octave, applied by the write loop to p.octave.
++	room        atomic.Value // string
++	appliedRoom string
+ 
+ 	// speaking is how many claims for words are playing (Driver.ClaimSpeech), and clearer the Clearer
+ 	// speech switch: with both, the write loop adds the speech shelf to the listener's own.
+@@ -413,11 +420,16 @@ func New() *Player {
+ 	p.voice, p.resampling = NewResampler(config.ResampleSinc)
+ 	p.SetVolume(VolumeSteps)
+ 	p.on.Store(config.DefaultASP)
++	p.room.Store(asp.RoomWall)
+ 
+ 	if !DriverTuning {
+ 		slog.Info("this board plays without the driver tuning for now", "board", layout.Board)
+ 		return p
+ 	}
++	if layout.Octave() {
++		p.attachOctaveTuning()
++		return p
++	}
+ 	t, err := loadDriverTuning()
+ 	if err != nil {
+ 		slog.Error("the driver tuning is not available, playing untuned", "err", err)
+@@ -1005,6 +1017,9 @@ func (p *Player) Run(ctx context.Context) error {
+ 		return errors.New("speaker: the playback device is not held")
+ 	}
+ 	buf := make([]byte, period*Channels*Bits/8)
++	if p.octave != nil {
++		p.octaveBuf = make([]byte, period*asp.OctaveChannels*2)
++	}
+ 	defer raiseWritePriority()()
+ 
+ 	// The order the vendor HAL uses on a route change: route with the amplifier off, let the
+@@ -1133,17 +1148,28 @@ func (p *Player) Run(ctx context.Context) error {
+ 		}
+ 		if hold {
+ 			clear(buf)
++			if p.octave != nil {
++				clear(p.octaveBuf)
++			}
+ 		} else {
+ 			p.fill(buf)
+ 		}
+ 		spectrum.Speaker.PushStereo(buf)
+ 		to := buf
++		if p.octave != nil {
++			to = p.octaveBuf
++		}
+ 		if s := p.sink.Load(); s != nil {
+ 			// The sink gets the audio; the codec keeps its pace on silence.
+ 			s.push(buf)
+ 			to = silence
+ 		}
+ 		sent := to
++		if p.octave != nil {
++			// The software reference is stereo and is not used on octave, whose FPGA loopback is
++			// the real reference; keep the pre-DSP stereo buffer if it ever is.
++			sent = buf
++		}
+ 		if up != nil {
+ 			hw = up.S16LE(to, hw[:0])
+ 			to = hw
+@@ -1333,7 +1359,7 @@ func (p *Player) fill(buf []byte) {
+ 	sinking := p.sink.Load() != nil
+ 	out := p.Output()
+ 	speaker := (out == OutputSpeaker || out == OutputBoth) && !sinking
+-	stereo := p.stereo.Load()
++	stereo := p.stereo.Load() || (speaker && p.octave != nil)
+ 	mono := speaker && !stereo
+ 	mixAfter := mono && p.linked != nil
+ 
+@@ -1438,25 +1464,37 @@ func (p *Player) fill(buf []byte) {
+ 			share = p.level[max(0, min(step, VolumeSteps))]
+ 		}
+ 		heat := int(p.heat.Load())
+-		for _, chain := range p.chains {
+-			chain.Volume(share)
+-			chain.Throttle(heat)
+-		}
+-		if p.linked != nil {
+-			p.linked.Volume(share)
+-			p.linked.Throttle(heat)
+-		}
+-		want, _ := p.tone.Load().(asp.Tone)
+-		want.Peaks, _ = p.addonTone.Load().([asp.MaxTonePeaks]asp.Peak)
+-		want = toneFor(want, p.tuning.FlatAlerts(), p.speaking.Load() > 0, ringing, p.clearer.Load())
+-		if want != p.applied {
++		if p.octave != nil {
++			p.octave.Volume(share)
++			p.octave.Throttle(heat)
++			want, _ := p.tone.Load().(asp.Tone)
++			want.Peaks, _ = p.addonTone.Load().([asp.MaxTonePeaks]asp.Peak)
++			want = toneFor(want, false, p.speaking.Load() > 0, ringing, p.clearer.Load())
++			if want != p.applied {
++				p.octave.SetTone(want)
++				p.applied = want
++			}
++		} else {
+ 			for _, chain := range p.chains {
+-				chain.SetTone(want)
++				chain.Volume(share)
++				chain.Throttle(heat)
+ 			}
+ 			if p.linked != nil {
+-				p.linked.SetTone(want)
++				p.linked.Volume(share)
++				p.linked.Throttle(heat)
++			}
++			want, _ := p.tone.Load().(asp.Tone)
++			want.Peaks, _ = p.addonTone.Load().([asp.MaxTonePeaks]asp.Peak)
++			want = toneFor(want, p.tuning.FlatAlerts(), p.speaking.Load() > 0, ringing, p.clearer.Load())
++			if want != p.applied {
++				for _, chain := range p.chains {
++					chain.SetTone(want)
++				}
++				if p.linked != nil {
++					p.linked.SetTone(want)
++				}
++				p.applied = want
+ 			}
+-			p.applied = want
+ 		}
+ 	}
+ 
+@@ -1534,6 +1572,15 @@ func (p *Player) fill(buf []byte) {
+ 		binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*k)))
+ 	}
+ 	if !tuned {
++		if p.octave != nil {
++			need := period * asp.OctaveChannels * 2
++			if cap(p.octaveBuf) < need {
++				p.octaveBuf = make([]byte, need)
++			} else {
++				p.octaveBuf = p.octaveBuf[:need]
++			}
++			clear(p.octaveBuf)
++		}
+ 		if (topLimit && drain) || !p.topLim.idle() {
+ 			p.topLim.processS16Stereo(buf, topLimit)
+ 		}
+@@ -1544,6 +1591,48 @@ func (p *Player) fill(buf []byte) {
+ 	// about what is playing.
+ 	stale := p.stale.Swap(false)
+ 
++	if p.octave != nil {
++		if stale {
++			p.octave.Reset()
++		}
++		wantRoom, _ := p.room.Load().(string)
++		if wantRoom == "" {
++			wantRoom = asp.RoomWall
++		}
++		if canon := asp.CanonicalRoom(wantRoom); canon != "" && canon != p.appliedRoom {
++			if p.octave.SetRoom(canon) {
++				p.appliedRoom = canon
++				slog.Info("octave room placement", "room", canon)
++			} else {
++				slog.Warn("octave room placement is unavailable", "room", canon)
++				p.appliedRoom = canon
++			}
++		}
++		// Keep the stereo image for the ring/spectrum/sink before the five-driver processor
++		// modifies its input lanes in place.
++		for i, j := 0, 0; i < period*Channels; i, j = i+Channels, j+1 {
++			k := ramped(from.post, post, j)
++			binary.LittleEndian.PutUint16(buf[i*2:], uint16(clamp16(p.lanes[0][j]*full*k)))
++			binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(clamp16(p.lanes[1][j]*full*k)))
++		}
++		out := p.octave.Process(p.lanes[0][:period], p.lanes[1][:period])
++		need := period * asp.OctaveChannels * 2
++		if cap(p.octaveBuf) < need {
++			p.octaveBuf = make([]byte, need)
++		} else {
++			p.octaveBuf = p.octaveBuf[:need]
++		}
++		for j := range period {
++			base := j * asp.OctaveChannels * 2
++			k := ramped(from.post, post, j)
++			for d := range asp.OctaveDrivers {
++				binary.LittleEndian.PutUint16(p.octaveBuf[base+d*2:], uint16(clamp16(out[d][j]*full*k)))
++			}
++			binary.LittleEndian.PutUint16(p.octaveBuf[base+asp.OctaveDrivers*2:], 0)
++		}
++		return
++	}
++
+ 	// Without a curve of its own, the volume attenuates what the tuning produced: the compressor
+ 	// then works on full-scale music at every volume. Each driver has independent limiter state;
+ 	// in mono the second chain, where there is one, waits, and is reset when stereo comes back.
+@@ -1773,12 +1862,17 @@ func (p *Player) SetStereo(on bool) bool {
+ 	return on
+ }
+ 
+-// hasTuning is whether the tuning loaded: per lane, or linked over both.
+-func (p *Player) hasTuning() bool { return len(p.chains) > 0 || p.linked != nil }
++// hasTuning is whether the tuning loaded: per lane, linked over both, or the octave five-driver chain.
++func (p *Player) hasTuning() bool { return len(p.chains) > 0 || p.linked != nil || p.octave != nil }
+ 
+ // SetASP turns the driver tuning on or off and reports what it settled on, which is off on a device
+-// whose tuning never loaded.
++// whose tuning never loaded. The octave chain owns the five-channel card layout, so it always stays on
++// once loaded; bypassing it would leave the card expecting six channels and fill writing two.
+ func (p *Player) SetASP(on bool) bool {
++	if p.octave != nil {
++		p.on.Store(true)
++		return true
++	}
+ 	on = on && p.hasTuning()
+ 	if on && !p.on.Load() {
+ 		p.stale.Store(true)
+@@ -1791,6 +1885,19 @@ func (p *Player) SetASP(on bool) bool {
+ // nothing on a device playing untuned — there is no chain to put it in.
+ func (p *Player) SetTone(t asp.Tone) { p.tone.Store(t) }
+ 
++// SetRoomPlacement hands the write loop the RoomEQ placement for the Echo Studio chain. Other
++// boards ignore it. Empty means the stock Wall setting.
++func (p *Player) SetRoomPlacement(name string) { p.room.Store(name) }
++
++// RoomPlacement is the requested RoomEQ placement, Wall when unset.
++func (p *Player) RoomPlacement() string {
++	v, _ := p.room.Load().(string)
++	if v == "" {
++		return asp.RoomWall
++	}
++	return v
++}
++
+ // SetAddonTone hands the write loop an add-on's peaking filters (sound.tone, #927), applied in the
+ // tuning right after Bass and Treble. Kept separate from SetTone so changing Bass or Treble never
+ // clears the add-on's filters and vice versa. Passing nil or an empty slice clears them.
+diff --git a/echod/internal/hardware/speaker/untuned_other_test.go b/echod/internal/hardware/speaker/untuned_other_test.go
+index 829c087d..b4e2b0bd 100644
+--- a/echod/internal/hardware/speaker/untuned_other_test.go
++++ b/echod/internal/hardware/speaker/untuned_other_test.go
+@@ -1,4 +1,4 @@
+-//go:build !dot || donut
++//go:build !dot || donut || octave
+ 
+ package speaker
+ 
+diff --git a/echod/internal/hardware/speaker/untuned_radar_dot_test.go b/echod/internal/hardware/speaker/untuned_radar_dot_test.go
+index 75bfdfd0..45956c51 100644
+--- a/echod/internal/hardware/speaker/untuned_radar_dot_test.go
++++ b/echod/internal/hardware/speaker/untuned_radar_dot_test.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package speaker
+ 
 diff --git a/echod/internal/layout/device_dot.go b/echod/internal/layout/device_dot.go
-index 404c9f40..8ff2ce2b 100644
+index 404c9f40..c1cc27de 100644
 --- a/echod/internal/layout/device_dot.go
 +++ b/echod/internal/layout/device_dot.go
 @@ -76,6 +76,7 @@ const (
@@ -695,7 +1941,15 @@ index 404c9f40..8ff2ce2b 100644
  
  	// deviceTypePath is the factory's product id, which Amazon's kernel serves from idme on Fire OS and
  	// on the Linux image alike. It can end in a NUL.
-@@ -98,6 +99,10 @@ func Donut() bool { return Board == boardDonut || Board == boardCupcake }
+@@ -85,6 +86,7 @@ const (
+ 	radarTypeID   = "A7WXQPH584YP"
+ 	donutTypeID   = "A32DOYMUN6DTXA"
+ 	cupcakeTypeID = "A1JJ0KFC4ZPNJ3"
++	octaveTypeID  = "A3RBAYBE7VM004"
+ )
+ 
+ // Radar is whether this is the Echo 2nd gen.
+@@ -98,6 +100,10 @@ func Donut() bool { return Board == boardDonut || Board == boardCupcake }
  // one LED in place of the ring and no volume keys.
  func Cupcake() bool { return Board == boardCupcake }
  
@@ -706,7 +1960,7 @@ index 404c9f40..8ff2ce2b 100644
  func boardInfo(board string) (string, string, string) {
  	switch board {
  	case boardRadar:
-@@ -106,6 +111,8 @@ func boardInfo(board string) (string, string, string) {
+@@ -106,6 +112,8 @@ func boardInfo(board string) (string, string, string) {
  		return boardDonut, "Echo Dot 3 (donut)", "Echo Dot"
  	case boardCupcake:
  		return boardCupcake, "Echo Input (cupcake)", "Echo Input"
@@ -715,19 +1969,27 @@ index 404c9f40..8ff2ce2b 100644
  	}
  	return boardBiscuit, "Echo Dot 2 (biscuit)", "Echo Dot"
  }
-@@ -114,6 +121,11 @@ func boardInfo(board string) (string, string, string) {
+@@ -114,6 +122,10 @@ func boardInfo(board string) (string, string, string) {
  // says nothing we know. A board neither names is run as a Dot, which is what this build was before it
  // knew another, and BoardDoubt says so for boot.Run to log.
  func detectBoard() string {
-+	// The stock device tree's compatible list names octave (amzn,octave-*), so no
-+	// Amazon-assigned device type id is needed to recognise the board.
-+	if b, err := os.ReadFile("/proc/device-tree/compatible"); err == nil && strings.Contains(string(b), "amzn,octave") {
++	// The stock DT names octave directly; this keeps the port working if idme's type id differs.
++	if b, err := os.ReadFile("/proc/device-tree/model"); err == nil && strings.Contains(strings.ToLower(string(b)), "octave") {
 +		return boardOctave
 +	}
  	// Amazon's kernels have /proc/idme; Linux 6.1 (the Echo 2nd gen's, from LibreEcho) has the same fields
  	// only in the device tree the bootloader hands it, which readIDME reads too.
  	typeID, err := readIDME("device_type_id", os.ReadFile)
-@@ -167,6 +179,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
+@@ -157,6 +169,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
+ 		return boardDonut, true
+ 	case cupcakeTypeID:
+ 		return boardCupcake, true
++	case octaveTypeID:
++		return boardOctave, true
+ 	}
+ 	switch name, _, _ := strings.Cut(cleanID(product), "_"); name {
+ 	case boardRadar:
+@@ -167,6 +181,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
  		return boardDonut, true
  	case boardCupcake:
  		return boardCupcake, true
@@ -736,6 +1998,18 @@ index 404c9f40..8ff2ce2b 100644
  	}
  	return boardBiscuit, false
  }
+diff --git a/echod/internal/layout/octave_other.go b/echod/internal/layout/octave_other.go
+new file mode 100644
+index 00000000..20687079
+--- /dev/null
++++ b/echod/internal/layout/octave_other.go
+@@ -0,0 +1,6 @@
++//go:build !dot
++
++package layout
++
++// Octave is false on builds that do not carry the Echo Studio board.
++func Octave() bool { return false }
 diff --git a/echod/internal/lib/alsa/mixer.go b/echod/internal/lib/alsa/mixer.go
 index 1e79278f..b1d2e7ed 100644
 --- a/echod/internal/lib/alsa/mixer.go
@@ -756,3 +2030,1409 @@ index 1e79278f..b1d2e7ed 100644
  	if c.Type != TypeEnumerated {
  		return fmt.Errorf("alsa: %q is not an enumerated control", name)
  	}
+diff --git a/echod/internal/lib/asp/alex.go b/echod/internal/lib/asp/alex.go
+new file mode 100644
+index 00000000..4fd76e00
+--- /dev/null
++++ b/echod/internal/lib/asp/alex.go
+@@ -0,0 +1,243 @@
++package asp
++
++import (
++	"encoding/json"
++	"fmt"
++	"math"
++	"os"
++	"path/filepath"
++)
++
++// The ALEX driver protection part of the octave chain. Stock runs its ALEX Driver Correction
++// module last in the playback path, after each driver's full-band limiter. Its config files
++// (ALEXDriverCorrectionConfig*.cfg) enable two protection stages on this unit:
++//
++//   - a voltage compressor on the woofer and the three mid-range drivers, with a peak voltage
++//     threshold and attack/release in milliseconds;
++//   - a thermal compressor on all five drivers, using a two-node voice-coil/magnet thermal model
++//     with a coil and magnet temperature ceiling.
++//
++// The excursion compressors and the crash limiter are disabled in the stock configs, and the
++// nonlinear Bl(x)/Kms(x)/Le(x) driver correction is not reproduced here. The voltage and thermal
++// stages only reduce gain, so the existing limiters, throttle and CS42526 headroom remain the
++// backstop.
++//
++// Voltage is derived from the digital sample with hw_input_scaling (full-scale volts), the way the
++// stock module maps its input. The thermal model uses the same voltage, rvc_25 with copper's
++// temperature coefficient, and a two-node R/C network. Its temperature-based gain reduction is
++// proportional to the limit over current temperature, conservative where the vendor law is opaque.
++
++const copperTempCoeff = 0.00393 // per degree C, resistance of copper
++
++type alexConfig struct {
++	Channel           int     `json:"channel_number"`
++	EnableVoltage     bool    `json:"enable_v_compressor"`
++	AttackVoltage     float64 `json:"attack_voltage"`
++	ReleaseVoltage    float64 `json:"release_voltage"`
++	ThresholdVoltage  float64 `json:"threshold_voltage"`
++	EnableThermal     bool    `json:"enable_t_compressor"`
++	ThresholdTemp     float64 `json:"threshold_temperature"`
++	ThresholdMagnet   float64 `json:"threshold_magnet"`
++	HWInputScaling    float64 `json:"hw_input_scaling"`
++	RVC25             float64 `json:"rvc_25"`
++	RTV               float64 `json:"r_tv"`
++	RTM               float64 `json:"r_tm"`
++	CTV               float64 `json:"c_tv"`
++	CTM               float64 `json:"c_tm"`
++	UseBackVolumeTemp bool    `json:"use_back_volume_temperature"`
++	BackVolumeTemp    float64 `json:"back_volume_temperature"`
++	EnableXAvg        bool    `json:"enable_xavg_compressor"`
++	EnableXPk         bool    `json:"enable_xpk_compressor"`
++	EnableXCrash      bool    `json:"enable_x_crash_limiter"`
++	EnableHighPassV   bool    `json:"enable_hp_v_compressor"`
++}
++
++type octaveALEX struct {
++	loaded bool
++
++	hwIn float64 // volts per full-scale digital sample
++
++	// voltage compressor
++	vComp bool
++	vThr  float64 // volts
++	vAtt  float64 // one-pole coefficient per sample
++	vRel  float64
++	vEnv  float64 // peak voltage envelope
++
++	// thermal compressor
++	tComp      bool
++	tCoilLimit float64
++	tMagnetLim float64
++	rvc25      float64
++	rTv, rTm   float64
++	cTv, cTm   float64
++	ambient    float64
++	coilTemp   float64
++	magnetTemp float64
++	tGain      float64
++}
++
++func onePole(ms float64) float64 {
++	if ms <= 0 {
++		return 1
++	}
++	return 1 - math.Exp(-1/(ms*0.001*float64(Rate)))
++}
++
++func readOctaveALEXConfig(path string) (alexConfig, error) {
++	var cfg alexConfig
++	raw, err := os.ReadFile(path)
++	if err != nil {
++		return cfg, err
++	}
++	if err := json.Unmarshal(stripComments(raw), &cfg); err != nil {
++		return cfg, fmt.Errorf("%s: %w", path, err)
++	}
++	return cfg, nil
++}
++
++func octaveALEXFile(dir, vendor, driver string) string {
++	def := "ALEXDriverCorrectionConfig" + driver + ".cfg"
++	if vendor == "" || vendor == "TYM" {
++		return def
++	}
++	cand := vendor + "_ALEXDriverCorrectionConfig" + driver + ".cfg"
++	if _, err := os.Stat(filepath.Join(dir, cand)); err == nil {
++		return cand
++	}
++	return def
++}
++
++func newOctaveALEX(cfg alexConfig) octaveALEX {
++	a := octaveALEX{hwIn: 1}
++	if cfg.HWInputScaling > 0 {
++		a.hwIn = cfg.HWInputScaling
++	}
++	if cfg.EnableVoltage && cfg.ThresholdVoltage > 0 {
++		a.vComp = true
++		a.vThr = cfg.ThresholdVoltage
++		a.vAtt = onePole(cfg.AttackVoltage)
++		a.vRel = onePole(cfg.ReleaseVoltage)
++	}
++	if cfg.EnableThermal && cfg.ThresholdTemp > 0 && cfg.ThresholdMagnet > 0 &&
++		cfg.RVC25 > 0 && cfg.RTV > 0 && cfg.RTM > 0 && cfg.CTV > 0 && cfg.CTM > 0 {
++		a.tComp = true
++		a.tCoilLimit = cfg.ThresholdTemp
++		a.tMagnetLim = cfg.ThresholdMagnet
++		a.rvc25 = cfg.RVC25
++		a.rTv = cfg.RTV
++		a.rTm = cfg.RTM
++		a.cTv = cfg.CTV
++		a.cTm = cfg.CTM
++		a.ambient = 25
++		if cfg.UseBackVolumeTemp && cfg.BackVolumeTemp > 0 {
++			a.ambient = cfg.BackVolumeTemp
++		}
++		a.reset()
++	}
++	a.loaded = a.vComp || a.tComp
++	return a
++}
++
++func loadOctaveALEX(dir, vendor string) ([OctaveDrivers]octaveALEX, []string) {
++	var out [OctaveDrivers]octaveALEX
++	var notes []string
++	for d, name := range octaveDriverNames {
++		file := octaveALEXFile(dir, vendor, name)
++		cfg, err := readOctaveALEXConfig(filepath.Join(dir, file))
++		if err != nil {
++			notes = append(notes, fmt.Sprintf("%s: ALEX protection not loaded: %v", name, err))
++			continue
++		}
++		if cfg.Channel != d {
++			notes = append(notes, fmt.Sprintf("%s: ALEX channel_number %d, want %d; skipped", name, cfg.Channel, d))
++			continue
++		}
++		if cfg.EnableXAvg || cfg.EnableXPk || cfg.EnableXCrash || cfg.EnableHighPassV {
++			notes = append(notes, fmt.Sprintf("%s: ALEX excursion or high-pass compressor enabled in config, not ported", name))
++		}
++		out[d] = newOctaveALEX(cfg)
++	}
++	return out, notes
++}
++
++func (a *octaveALEX) reset() {
++	a.vEnv = 0
++	if a.tComp {
++		a.coilTemp = a.ambient
++		a.magnetTemp = a.ambient
++	}
++	a.tGain = 1
++}
++
++// thermalGain is the conservative proportional reduction once either thermal node is above its limit.
++func (a *octaveALEX) thermalGain() float64 {
++	if !a.tComp {
++		return 1
++	}
++	g := 1.0
++	if a.tCoilLimit > 0 && a.coilTemp > a.tCoilLimit {
++		g = math.Min(g, a.tCoilLimit/a.coilTemp)
++	}
++	if a.tMagnetLim > 0 && a.magnetTemp > a.tMagnetLim {
++		g = math.Min(g, a.tMagnetLim/a.magnetTemp)
++	}
++	return g
++}
++
++func (a *octaveALEX) thermalStep(power, dt float64) {
++	if !a.tComp {
++		return
++	}
++	q := (a.coilTemp - a.magnetTemp) / a.rTv
++	a.coilTemp += ((power - q) / a.cTv) * dt
++	a.magnetTemp += ((q - (a.magnetTemp-a.ambient)/a.rTm) / a.cTm) * dt
++	if a.coilTemp > 1000 {
++		a.coilTemp = 1000
++	}
++	if a.magnetTemp > 1000 {
++		a.magnetTemp = 1000
++	}
++	if a.coilTemp < a.ambient {
++		a.coilTemp = a.ambient
++	}
++	if a.magnetTemp < a.ambient {
++		a.magnetTemp = a.ambient
++	}
++}
++
++// process runs the enabled ALEX protection stages over one driver's block in place.
++func (a *octaveALEX) process(x []float32) {
++	if !a.loaded || len(x) == 0 {
++		return
++	}
++	gThermal := a.thermalGain()
++	a.tGain = gThermal
++	var sumSq float64
++	hw := a.hwIn
++	for i, s := range x {
++		v := float64(s) * hw
++		v *= gThermal
++		if a.vComp {
++			av := math.Abs(v)
++			if av > a.vEnv {
++				a.vEnv += (av - a.vEnv) * a.vAtt
++			} else {
++				a.vEnv += (av - a.vEnv) * a.vRel
++			}
++			if a.vEnv > a.vThr {
++				v *= a.vThr / a.vEnv
++			}
++		}
++		sumSq += v * v
++		x[i] = float32(v / hw)
++	}
++	if a.tComp {
++		vRms2 := sumSq / float64(len(x))
++		re := a.rvc25 * (1 + copperTempCoeff*(a.coilTemp-25))
++		if re < a.rvc25*0.25 {
++			re = a.rvc25 * 0.25
++		}
++		a.thermalStep(vRms2/re, float64(len(x))/float64(Rate))
++	}
++}
+diff --git a/echod/internal/lib/asp/alex_test.go b/echod/internal/lib/asp/alex_test.go
+new file mode 100644
+index 00000000..5047900e
+--- /dev/null
++++ b/echod/internal/lib/asp/alex_test.go
+@@ -0,0 +1,113 @@
++package asp
++
++import (
++	"math"
++	"os"
++	"testing"
++)
++
++func TestLoadOctaveALEXConfigs(t *testing.T) {
++	dir := os.Getenv("ECHOLOCAL_OCTAVE_DIR")
++	if dir == "" {
++		t.Skip("set ECHOLOCAL_OCTAVE_DIR to a copy of the Echo Studio's /vendor/etc/audio-algorithms")
++	}
++	alex, notes := loadOctaveALEX(dir, "TYM")
++	for _, note := range notes {
++		t.Logf("note: %s", note)
++	}
++	for d := range OctaveDrivers {
++		if !alex[d].loaded {
++			t.Errorf("driver %d (%s) has no ALEX protection loaded", d, octaveDriverNames[d])
++		}
++	}
++	if !alex[0].vComp || alex[0].vThr != 16.34 {
++		t.Errorf("woofer voltage compressor = %v, threshold %g", alex[0].vComp, alex[0].vThr)
++	}
++	if !alex[2].vComp || alex[2].vThr != 14.3 {
++		t.Errorf("mid voltage compressor = %v, threshold %g", alex[2].vComp, alex[2].vThr)
++	}
++	if alex[1].vComp {
++		t.Error("tweeter voltage compressor is enabled in stock config, got enabled")
++	}
++	for d := range OctaveDrivers {
++		if !alex[d].tComp {
++			t.Errorf("driver %d has no thermal compressor", d)
++		}
++	}
++	if alex[1].tMagnetLim != 100 {
++		t.Errorf("tweeter magnet limit = %g, want 100", alex[1].tMagnetLim)
++	}
++}
++
++func TestALEXVoltageCompressorLimitsPeak(t *testing.T) {
++	dir := os.Getenv("ECHOLOCAL_OCTAVE_DIR")
++	if dir == "" {
++		t.Skip("set ECHOLOCAL_OCTAVE_DIR to a copy of the Echo Studio's /vendor/etc/audio-algorithms")
++	}
++	alex, _ := loadOctaveALEX(dir, "TYM")
++	a := alex[0]
++	const block = 1024
++	buf := make([]float32, block)
++	var peak float32
++	for b := range 60 {
++		for i := range buf {
++			phase := float64(b*block+i) * 2 * math.Pi * 100 / Rate
++			buf[i] = float32(math.Sin(phase))
++		}
++		a.process(buf)
++		if b >= 20 {
++			for _, v := range buf {
++				if v < 0 {
++					v = -v
++				}
++				peak = max(peak, v)
++			}
++		}
++	}
++	want := float32(16.34 / 26.5)
++	if peak > want*1.2 || peak < want*0.7 {
++		t.Errorf("compressed peak %.4f, want near threshold ratio %.4f", peak, want)
++	}
++}
++
++func TestALEXThermalCompressorEngages(t *testing.T) {
++	dir := os.Getenv("ECHOLOCAL_OCTAVE_DIR")
++	if dir == "" {
++		t.Skip("set ECHOLOCAL_OCTAVE_DIR to a copy of the Echo Studio's /vendor/etc/audio-algorithms")
++	}
++	alex, _ := loadOctaveALEX(dir, "TYM")
++	a := alex[0]
++	for range 30000 { // 600 s at 20 ms steps
++		a.thermalStep(80, 0.02)
++		if a.coilTemp > a.tCoilLimit {
++			break
++		}
++	}
++	if a.coilTemp <= a.tCoilLimit {
++		t.Fatalf("coil temperature %g did not pass limit %g", a.coilTemp, a.tCoilLimit)
++	}
++	if g := a.thermalGain(); g >= 1 || g <= 0 {
++		t.Errorf("thermal gain %g, want between 0 and 1 over the limit", g)
++	}
++}
++
++func TestALEXBelowThresholdLeavesSignalAlone(t *testing.T) {
++	dir := os.Getenv("ECHOLOCAL_OCTAVE_DIR")
++	if dir == "" {
++		t.Skip("set ECHOLOCAL_OCTAVE_DIR to a copy of the Echo Studio's /vendor/etc/audio-algorithms")
++	}
++	alex, _ := loadOctaveALEX(dir, "TYM")
++	a := alex[0]
++	buf := make([]float32, 1024)
++	in := make([]float32, len(buf))
++	for i := range buf {
++		buf[i] = float32(0.1 * math.Sin(float64(i)*2*math.Pi*100/Rate))
++		in[i] = buf[i]
++	}
++	a.process(buf)
++	for i := range buf {
++		if d := float64(buf[i] - in[i]); d > 1e-5 || d < -1e-5 {
++			t.Fatalf("sample %d changed below threshold: %g -> %g", i, in[i], buf[i])
++		}
++	}
++}
+diff --git a/echod/internal/lib/asp/octave.go b/echod/internal/lib/asp/octave.go
+new file mode 100644
+index 00000000..7efd83e2
+--- /dev/null
++++ b/echod/internal/lib/asp/octave.go
+@@ -0,0 +1,844 @@
++package asp
++
++// Octave is the Echo Studio (1st gen) playback chain: five drivers, not one. The stock
++// /vendor/etc/audio-algorithms files on the unit describe a two-channel content path that is
++// split into five driver feeds, each with its own crossover, driver EQ and limiter:
++//
++//	channel 0  Woofer
++//	channel 1  Tweeter
++//	channel 2  MidRight
++//	channel 3  MidTop
++//	channel 4  MidLeft
++//
++// A plain stereo stream is run through the unit's own GlobalEQ, UserEQ, content EQ, room EQ and
++// volume EQ, then mixed into those five feeds with the stock matrix gains, and each feed gets its
++// own Crossover_Singleton and DEQ files plus a full-band limiter. The stock nonlinear ALEX driver
++// protection model is not reproduced here; the full-band limiters and the conservative CS42526
++// output level in paths_octave.go are the safety margin for this first port.
++//
++// The files are read from the unit's own store, never shipped in the repository: see
++// build/rootfs/etc/techo5/boot.sh (adopts them from system_a into /store/techo5/audio-algorithms).
++
++import (
++	"encoding/json"
++	"fmt"
++	"math"
++	"os"
++	"path/filepath"
++	"strings"
++	"time"
++)
++
++const (
++	// OctaveDrivers is the number of CS42526 output channels the Studio drives. The sixth
++	// (AOUT3 right) is unused and sent silence.
++	OctaveDrivers = 5
++
++	// OctaveChannels is the ALSA playback channel count on octave: five drivers plus one silent
++	// channel, interleaved S16_LE at 48 kHz.
++	OctaveChannels = 6
++)
++
++var octaveDriverNames = [OctaveDrivers]string{"Woofer", "Tweeter", "MidRight", "MidTop", "MidLeft"}
++
++// OctaveDirs is where the octave audio tuning is looked for, in order. The store copy is adopted
++// from the unit's own system_a at boot; the vendor paths are fallbacks on an image where that has
++// not happened yet.
++var OctaveDirs = []string{
++	"/store/techo5/audio-algorithms",
++	"/system/vendor/etc/audio-algorithms",
++	"/vendor/etc/audio-algorithms",
++}
++
++// Octave is the running five-driver playback processor.
++type Octave struct {
++	dir string
++
++	global  [2]cascade
++	bass    [2]*biquad
++	room    [2]cascade
++	content [2]cascade
++	tone    [2]*tone
++	volEQ   [10][2]cascade
++
++	// roomChoices holds each stock RoomEQ placement's sections, padded to the same length so the
++	// active cascade can switch in place with its history intact. roomName is the placement in use.
++	roomChoices map[string][]iirSection
++	roomName    string
++
++	// alex is the stock ALEX voltage and thermal protection stage, one per driver. alexNotes are
++	// non-fatal config findings for the startup log.
++	alex      [OctaveDrivers]octaveALEX
++	alexNotes []string
++
++	volBucket int
++	weights   [OctaveDrivers][2]float32
++	drivers   [OctaveDrivers]octaveDriver
++	out       [OctaveDrivers][]float32
++
++	volume []float64
++	delay  int
++}
++
++type octaveDriver struct {
++	name      string
++	filters   cascade
++	phase     int
++	delayBuf  []float32
++	delayPos  int
++	lim       *limiter
++	baseDB    float64
++	limCeilDB float64
++	file      string
++}
++
++// LoadOctave loads the tuning from the first directory in dirs that has a complete set.
++func LoadOctave(dirs []string) (*Octave, error) {
++	var why []string
++	for _, dir := range dirs {
++		o, err := loadOctaveDir(dir)
++		if err == nil {
++			return o, nil
++		}
++		why = append(why, fmt.Sprintf("%s: %v", dir, err))
++	}
++	return nil, fmt.Errorf("asp: octave tuning unavailable (%s)", strings.Join(why, "; "))
++}
++
++// Room placement choices for the stock RoomEQ files.
++const (
++	RoomCorner    = "Corner"
++	RoomWall      = "Wall"
++	RoomFreespace = "Freespace"
++)
++
++// RoomChoices lists the placement options in the order Home Assistant offers them.
++func RoomChoices() []string { return []string{RoomCorner, RoomWall, RoomFreespace} }
++
++// CanonicalRoom normalizes a placement name from config or Home Assistant; empty is Wall.
++func CanonicalRoom(name string) string {
++	switch strings.ToLower(strings.TrimSpace(name)) {
++	case "", "wall":
++		return RoomWall
++	case "corner":
++		return RoomCorner
++	case "freespace", "free space", "free-space":
++		return RoomFreespace
++	}
++	return ""
++}
++
++func loadOctaveRooms(dir string) (map[string][]iirSection, error) {
++	files := []struct{ name, file string }{
++		{RoomCorner, "RoomEQ_Corner.cfg"},
++		{RoomWall, "RoomEQ_Wall.cfg"},
++		{RoomFreespace, "RoomEQ_Freespace.cfg"},
++	}
++	rooms := make(map[string][]iirSection, len(files))
++	maxSections := 1
++	for _, f := range files {
++		secs, _, err := readOctaveCoeffsFlat(filepath.Join(dir, f.file))
++		if err != nil {
++			if f.name == RoomWall {
++				return nil, err
++			}
++			continue
++		}
++		rooms[f.name] = secs
++		if len(secs) > maxSections {
++			maxSections = len(secs)
++		}
++	}
++	// Freespace is a bypass file with no non-identity sections. Pad every placement to the same
++	// section count with identity biquads so SetRoom can swap coefficients in place.
++	for name, secs := range rooms {
++		padded := make([]iirSection, maxSections)
++		copy(padded, secs)
++		for i := len(secs); i < maxSections; i++ {
++			padded[i] = iirSection{b0: 1}
++		}
++		rooms[name] = padded
++	}
++	return rooms, nil
++}
++
++func loadOctaveDir(dir string) (*Octave, error) {
++	afePath := filepath.Join(dir, "AFE.cfg")
++	afe, err := readOctaveAFE(afePath)
++	if err != nil {
++		return nil, err
++	}
++	if len(afe.matrix.MixerGains) != OctaveDrivers {
++		return nil, fmt.Errorf("%s: MatrixMixerSingleton has %d rows, want %d", afePath, len(afe.matrix.MixerGains), OctaveDrivers)
++	}
++	if len(afe.matrix.OutputGains) != OctaveDrivers {
++		return nil, fmt.Errorf("%s: MatrixMixerSingleton has %d output gains, want %d", afePath, len(afe.matrix.OutputGains), OctaveDrivers)
++	}
++	for d, row := range afe.matrix.MixerGains {
++		if len(row) < 5 {
++			return nil, fmt.Errorf("%s: matrix row %d has %d gains, want 5", afePath, d, len(row))
++		}
++	}
++
++	o := &Octave{dir: dir, volume: readVolumeTable(afePath)}
++
++	// Content/channel EQs. The stock files are coefficient lists; GlobalEQ and UserEQ are
++	// Biquad Definitions. The room placement filters are Corner, Wall (default) and Freespace
++	// (bypass); all are loaded so the listener can switch placement live.
++	if defs, err := readOctaveBiquadDefs(filepath.Join(dir, "GlobalEQ.cfg")); err != nil {
++		return nil, err
++	} else if fs, err := designOctaveBiquads(defs); err != nil {
++		return nil, err
++	} else {
++		for ch := range 2 {
++			o.global[ch] = newBiquadCascade(cloneBiquads(fs))
++		}
++	}
++	rooms, err := loadOctaveRooms(dir)
++	if err != nil {
++		return nil, err
++	}
++	o.roomChoices = rooms
++	o.roomName = RoomWall
++	wallFilters, err := octaveSectionsToBiquads(rooms[RoomWall])
++	if err != nil {
++		return nil, err
++	}
++	for ch := range 2 {
++		o.room[ch] = newBiquadCascade(cloneBiquads(wallFilters))
++	}
++	for ch, name := range [2]string{"CEQ_Singleton_Left.cfg", "CEQ_Singleton_Right.cfg"} {
++		if secs, _, err := readOctaveCoeffs(filepath.Join(dir, name)); err != nil {
++			return nil, err
++		} else if fs, err := octaveSectionsToBiquads(secs); err != nil {
++			return nil, err
++		} else {
++			o.content[ch] = newBiquadCascade(fs)
++		}
++	}
++	u, err := readUserEQ(filepath.Join(dir, "UserEQ.cfg"))
++	if err != nil {
++		return nil, err
++	}
++	if u == nil {
++		return nil, fmt.Errorf("%s: UserEQ.cfg is bypassed; refusing a tuning without its tone stage", dir)
++	}
++	for ch := range 2 {
++		o.tone[ch] = newUserTone(Tone{}, u, Rate)
++	}
++	// A small default bass lift in front of the driver matrix. The stock user EQ defaults to
++	// flat; +4 dB below about 120 Hz makes the woofer obviously present at low listening levels
++	// while the full-band limiters and the -7.5 dB CS42526 setting keep headroom.
++	for ch := range 2 {
++		o.bass[ch] = newShelf(120, 4.0, Rate, false)
++	}
++	for i := range 10 {
++		name := fmt.Sprintf("VolEQ_%d.cfg", (i+1)*10)
++		secs, _, err := readOctaveCoeffs(filepath.Join(dir, name))
++		if err != nil {
++			return nil, err
++		}
++		for ch := range 2 {
++			fs, err := octaveSectionsToBiquads(secs)
++			if err != nil {
++				return nil, err
++			}
++			o.volEQ[i][ch] = newBiquadCascade(fs)
++		}
++	}
++
++	vendor := readOctaveVendor()
++	for d, name := range octaveDriverNames {
++		cross, err := readOctaveBiquadGroup(filepath.Join(dir, "Crossover_Singleton_"+name+".cfg"), 0)
++		if err != nil {
++			return nil, err
++		}
++		crossFilters, err := designOctaveBiquads(cross)
++		if err != nil {
++			return nil, err
++		}
++		deqFile := octaveDEQFile(dir, vendor, name)
++		secs, phase, err := readOctaveCoeffs(filepath.Join(dir, deqFile))
++		if err != nil {
++			return nil, err
++		}
++		deqFilters, err := octaveSectionsToBiquads(secs)
++		if err != nil {
++			return nil, err
++		}
++		filters := append(append([]*biquad{}, crossFilters...), deqFilters...)
++		lim := newLimiterWith(afe.limiters[d].ThresholdDB, millis(afe.limiters[d].ReleaseMS),
++			millis(afe.limiters[d].HoldMS), ahead(afe.limiters[d].LookAheadMS), Rate)
++		o.drivers[d] = octaveDriver{
++			name:      name,
++			filters:   newBiquadCascade(filters),
++			phase:     phase + afe.outputDelays[d],
++			lim:       lim,
++			baseDB:    afe.limiters[d].ThresholdDB,
++			limCeilDB: afe.limiters[d].ThresholdDB,
++			file:      deqFile,
++		}
++		if o.drivers[d].phase > 0 {
++			o.drivers[d].delayBuf = make([]float32, o.drivers[d].phase)
++		}
++		// The stock matrix gains include the output gain per driver. Our stereo content is L, R
++		// and a centre component C=(L+R)/2; LFE is left at zero and Top is fed the centre
++		// component as well (the Studio's top-firing driver is a centre image driver). Normalise
++		// the matrix so a full-scale stereo signal cannot exceed full scale before the limiter;
++		// the relative balance between the five drivers stays the stock one.
++		row := afe.matrix.MixerGains[d]
++		wl := row[0] + 0.5*row[2] + 0.5*row[4]
++		wr := row[1] + 0.5*row[2] + 0.5*row[4]
++		g := dbToLinear(afe.matrix.OutputGains[d])
++		if d < len(afe.matrix.OutputInvert) && afe.matrix.OutputInvert[d] {
++			g = -g
++		}
++		o.weights[d] = [2]float32{float32(wl * g), float32(wr * g)}
++	}
++	var maxRow float64
++	for d := range OctaveDrivers {
++		if r := math.Abs(float64(o.weights[d][0])) + math.Abs(float64(o.weights[d][1])); r > maxRow {
++			maxRow = r
++		}
++	}
++	if maxRow == 0 {
++		return nil, fmt.Errorf("%s: matrix has no usable stereo gain", afePath)
++	}
++	for d := range OctaveDrivers {
++		o.weights[d][0] /= float32(maxRow)
++		o.weights[d][1] /= float32(maxRow)
++	}
++	for d := range OctaveDrivers {
++		o.delay = max(o.delay, len(o.drivers[d].lim.delay)+o.drivers[d].phase)
++	}
++	for d := range OctaveDrivers {
++		o.drivers[d].lim.setCeiling(o.drivers[d].baseDB)
++	}
++	o.alex, o.alexNotes = loadOctaveALEX(dir, vendor)
++	return o, nil
++}
++
++// DriverFiles returns the five driver EQ file names, for startup logging.
++func (o *Octave) DriverFiles() []string {
++	out := make([]string, OctaveDrivers)
++	for i, d := range o.drivers {
++		out[i] = d.file
++	}
++	return out
++}
++
++// Dir is the tuning directory the files were loaded from.
++func (o *Octave) Dir() string { return o.dir }
++
++// ALEXDrivers lists the drivers with an enabled ALEX protection stage loaded.
++func (o *Octave) ALEXDrivers() []string {
++	var out []string
++	for d := range OctaveDrivers {
++		if o.alex[d].loaded {
++			out = append(out, octaveDriverNames[d])
++		}
++	}
++	return out
++}
++
++// ALEXNotes reports non-fatal ALEX config findings (missing file or unsupported enabled stage).
++func (o *Octave) ALEXNotes() []string { return append([]string(nil), o.alexNotes...) }
++
++// Room is the room placement currently applied.
++func (o *Octave) Room() string { return o.roomName }
++
++// SetRoom switches the room EQ placement. It changes the coefficients in place, keeping history,
++// so a gentle filter change does not click. It reports whether the placement is available.
++func (o *Octave) SetRoom(name string) bool {
++	canon := CanonicalRoom(name)
++	if canon == "" {
++		return false
++	}
++	secs, ok := o.roomChoices[canon]
++	if !ok {
++		return false
++	}
++	if canon == o.roomName {
++		return true
++	}
++	for ch := range 2 {
++		if len(o.room[ch]) == len(secs) {
++			o.room[ch].use(secs)
++			continue
++		}
++		fs, err := octaveSectionsToBiquads(secs)
++		if err != nil {
++			return false
++		}
++		o.room[ch] = newBiquadCascade(fs)
++	}
++	o.roomName = canon
++	return true
++}
++
++// VolumeTable is the unit's own music_volTab, 31 steps from mute to full.
++func (o *Octave) VolumeTable() []float64 { return o.volume }
++
++// Delay is the largest processing delay in samples at Rate (limiter look-ahead plus any phase
++// compensation), for latency/position reporting.
++func (o *Octave) Delay() int { return o.delay }
++
++// Volume selects the volume-dependent EQ bucket for a fraction of full volume.
++func (o *Octave) Volume(share float64) {
++	if share <= 0 {
++		o.volBucket = 0
++		return
++	}
++	if share >= 1 {
++		o.volBucket = 9
++		return
++	}
++	if b := int(math.Ceil(share*10)) - 1; b >= 0 && b < 10 {
++		o.volBucket = b
++	}
++}
++
++// SetTone changes the listener's Bass/Treble/Clearer-speech shelves in front of the drivers.
++func (o *Octave) SetTone(t Tone) {
++	for ch := range 2 {
++		o.tone[ch].set(t)
++	}
++}
++
++var octaveThrottleDB = [...]float64{0, 1.5, 2.5, 4.0}
++
++// Throttle follows the kernel's audio_cooler state, as Fire OS's woofer audio throttling does:
++// the hotter the unit, the lower the woofer's limiter ceiling.
++func (o *Octave) Throttle(state int) {
++	state = max(0, min(state, len(octaveThrottleDB)-1))
++	ceiling := o.drivers[0].baseDB - octaveThrottleDB[state]
++	if ceiling != o.drivers[0].limCeilDB {
++		o.drivers[0].limCeilDB = ceiling
++		o.drivers[0].lim.setCeiling(ceiling)
++	}
++}
++
++// Reset clears every filter and limiter history.
++func (o *Octave) Reset() {
++	for ch := range 2 {
++		o.global[ch].reset()
++		o.bass[ch].z1, o.bass[ch].z2 = 0, 0
++		o.room[ch].reset()
++		o.content[ch].reset()
++		o.tone[ch].reset()
++		for b := range 10 {
++			o.volEQ[b][ch].reset()
++		}
++	}
++	for d := range OctaveDrivers {
++		o.drivers[d].filters.reset()
++		if n := len(o.drivers[d].delayBuf); n > 0 {
++			clear(o.drivers[d].delayBuf)
++			o.drivers[d].delayPos = 0
++		}
++		o.drivers[d].lim.reset()
++		o.alex[d].reset()
++	}
++}
++
++// Process runs one block of stereo samples through the five-driver chain. l and r are modified
++// in place; the five returned slices are reused until the next call.
++func (o *Octave) Process(l, r []float32) [OctaveDrivers][]float32 {
++	n := len(l)
++	if cap(o.out[0]) < n {
++		for d := range OctaveDrivers {
++			o.out[d] = make([]float32, n)
++		}
++	} else {
++		for d := range OctaveDrivers {
++			o.out[d] = o.out[d][:n]
++		}
++	}
++	if n == 0 {
++		return o.out
++	}
++	for ch, x := range [2][]float32{l, r} {
++		o.global[ch].process(x)
++		o.tone[ch].process(x)
++		o.bass[ch].run(x)
++		o.content[ch].process(x)
++		o.room[ch].process(x)
++		o.volEQ[o.volBucket][ch].process(x)
++	}
++	for d := range OctaveDrivers {
++		dst := o.out[d]
++		wl, wr := o.weights[d][0], o.weights[d][1]
++		for j := range n {
++			dst[j] = wl*l[j] + wr*r[j]
++		}
++		drv := &o.drivers[d]
++		drv.filters.process(dst)
++		if len(drv.delayBuf) > 0 {
++			for j, v := range dst {
++				old := drv.delayBuf[drv.delayPos]
++				drv.delayBuf[drv.delayPos] = v
++				dst[j] = old
++				drv.delayPos++
++				if drv.delayPos == len(drv.delayBuf) {
++					drv.delayPos = 0
++				}
++			}
++		}
++		drv.lim.process(dst)
++		o.alex[d].process(dst)
++	}
++	return o.out
++}
++
++// octaveAFE is the small part of AFE.cfg this chain reads.
++type octaveAFE struct {
++	matrix struct {
++		MixerGains   [][]float64 `json:"MixerGains"`
++		OutputGains  []float64   `json:"OutputGains"`
++		OutputInvert []bool      `json:"OutputInvert"`
++		OutputDelays []float64   `json:"OutputDelays"`
++	}
++	limiters     [OctaveDrivers]octaveLimiter
++	outputDelays [OctaveDrivers]int
++}
++
++type octaveLimiter struct {
++	ThresholdDB float64
++	ReleaseMS   float64
++	LookAheadMS float64
++	HoldMS      float64
++}
++
++func readOctaveAFE(path string) (octaveAFE, error) {
++	var out octaveAFE
++	raw, err := os.ReadFile(path)
++	if err != nil {
++		return out, err
++	}
++	var top struct {
++		Alg map[string]json.RawMessage `json:"Algorithm Definition"`
++	}
++	if err := json.Unmarshal(stripComments(raw), &top); err != nil {
++		return out, fmt.Errorf("%s: %w", path, err)
++	}
++	part := func(name string, dst any) error {
++		b, ok := top.Alg[name]
++		if !ok {
++			return fmt.Errorf("%s: missing %q", path, name)
++		}
++		if err := json.Unmarshal(b, dst); err != nil {
++			return fmt.Errorf("%s: %s: %w", path, name, err)
++		}
++		return nil
++	}
++	if err := part("MatrixMixerSingleton", &out.matrix); err != nil {
++		return out, err
++	}
++	for d := range out.limiters {
++		out.limiters[d] = octaveLimiter{ThresholdDB: -0.05, ReleaseMS: 1000, LookAheadMS: 2, HoldMS: 24}
++	}
++	for _, name := range []struct {
++		key string
++		ch  []int
++	}{
++		{"Full Band Limiter Woofer", []int{0}},
++		{"Full Band Limiter Tweeter", []int{1}},
++		{"Full Band Limiter LR", []int{2, 4}},
++		{"Full Band Limiter Top", []int{3}},
++	} {
++		var l struct {
++			Bypass      bool    `json:"Bypass"`
++			Channels    []int   `json:"ProcessChannels"`
++			ThresholdDB float64 `json:"Threshold_dB"`
++			ReleaseMS   float64 `json:"ReleaseTime_ms"`
++			LookAheadMS float64 `json:"LookAhead_ms"`
++			HoldMS      float64 `json:"HoldTime_ms"`
++		}
++		if err := part(name.key, &l); err != nil {
++			return out, err
++		}
++		if l.Bypass {
++			continue
++		}
++		ch := l.Channels
++		if len(ch) == 0 {
++			ch = name.ch
++		}
++		for _, c := range ch {
++			if c < 0 || c >= OctaveDrivers {
++				continue
++			}
++			out.limiters[c] = octaveLimiter{ThresholdDB: l.ThresholdDB, ReleaseMS: l.ReleaseMS, LookAheadMS: l.LookAheadMS, HoldMS: l.HoldMS}
++		}
++	}
++	if len(out.matrix.OutputDelays) == OctaveDrivers {
++		for i, v := range out.matrix.OutputDelays {
++			out.outputDelays[i] = int(math.Round(v))
++		}
++	}
++	return out, nil
++}
++
++// readOctaveVendor reads the per-unit speaker vendor map ("Tweeter:TYM;Woofer:TYM;FullRange:TYM").
++func readOctaveVendor() string {
++	raw, err := os.ReadFile("/proc/idme/spk_vendor_mix")
++	if err != nil {
++		return ""
++	}
++	got := map[string]string{}
++	for _, part := range strings.Split(strings.TrimSpace(strings.TrimRight(string(raw), "\x00")), ";") {
++		k, v, ok := strings.Cut(strings.TrimSpace(part), ":")
++		if ok {
++			got[strings.ToLower(k)] = strings.ToUpper(strings.TrimSpace(v))
++		}
++	}
++	for _, k := range []string{"fullrange", "woofer", "tweeter"} {
++		if v := got[k]; v != "" {
++			return v
++		}
++	}
++	return ""
++}
++
++func octaveDEQFile(dir, vendor, driver string) string {
++	def := "DEQ_" + driver + ".cfg"
++	if vendor == "" || vendor == "TYM" {
++		return def
++	}
++	cand := vendor + "_DEQ_" + driver + ".cfg"
++	if _, err := os.Stat(filepath.Join(dir, cand)); err == nil {
++		return cand
++	}
++	return def
++}
++
++func readOctaveBiquadRaw(path string) ([]peqFilter, error) {
++	raw, err := os.ReadFile(path)
++	if err != nil {
++		return nil, err
++	}
++	var f struct {
++		Bypass  bool         `json:"Bypass"`
++		Biquads *[]peqFilter `json:"Biquad Definitions"`
++	}
++	if err := json.Unmarshal(stripComments(raw), &f); err != nil {
++		return nil, fmt.Errorf("%s: %w", path, err)
++	}
++	if f.Bypass || f.Biquads == nil {
++		return nil, nil
++	}
++	return *f.Biquads, nil
++}
++
++func octaveFilterList(path string, all []peqFilter) ([]peqFilter, error) {
++	var out []peqFilter
++	for i, b := range all {
++		if b.FilterType == "BYPASS" {
++			continue
++		}
++		if err := validateOctaveFilter(b, fmt.Sprintf("%s: biquad %d", path, i+1)); err != nil {
++			return nil, err
++		}
++		out = append(out, b)
++	}
++	return out, nil
++}
++
++func readOctaveBiquadDefs(path string) ([]peqFilter, error) {
++	all, err := readOctaveBiquadRaw(path)
++	if err != nil {
++		return nil, err
++	}
++	return octaveFilterList(path, all)
++}
++
++// readOctaveBiquadGroup reads one channel's four biquads from a crossover file. The stock
++// Crossover_Singleton files carry five copies (one per content channel); this port applies the
++// first channel's crossover to the already-mixed driver feed, where the only difference is an
++// extra 2400 Hz low-pass on the centre content copy of the mid drivers.
++func readOctaveBiquadGroup(path string, group int) ([]peqFilter, error) {
++	all, err := readOctaveBiquadRaw(path)
++	if err != nil {
++		return nil, err
++	}
++	if len(all) == 0 {
++		return nil, nil
++	}
++	if len(all)%4 != 0 {
++		return nil, fmt.Errorf("%s: %d biquads, not groups of four", path, len(all))
++	}
++	from := group * 4
++	if from < 0 || from >= len(all) {
++		return nil, fmt.Errorf("%s: no channel group %d", path, group)
++	}
++	sub := make([]peqFilter, 0, 4)
++	for i, b := range all[from : from+4] {
++		b2 := b
++		if err := validateOctaveFilter(b2, fmt.Sprintf("%s: group %d biquad %d", path, group+1, i+1)); err != nil && b2.FilterType != "BYPASS" {
++			return nil, err
++		}
++		if b2.FilterType != "BYPASS" {
++			sub = append(sub, b2)
++		}
++	}
++	return sub, nil
++}
++
++func validateOctaveFilter(b peqFilter, where string) error {
++	switch b.FilterType {
++	case "LOW_PASS", "HIGH_PASS", "ALL_PASS", "PEAK", "LOW_SHELF", "HIGH_SHELF":
++		if b.Fc <= 0 || b.Fc >= Rate/2 {
++			return fmt.Errorf("%s, %s at %.3g Hz is out of band", where, b.FilterType, b.Fc)
++		}
++		if (b.FilterType == "LOW_PASS" || b.FilterType == "HIGH_PASS" || b.FilterType == "ALL_PASS" || b.FilterType == "PEAK") && b.Q <= 0 {
++			return fmt.Errorf("%s, %s has Q %g", where, b.FilterType, b.Q)
++		}
++	case "PEAK_CB", "LOW_SHELF_CB", "HIGH_SHELF_CB":
++		if b.Fc <= 0 || b.Fc >= Rate/2 || b.Q <= 0 {
++			return fmt.Errorf("%s, %s at %.3g Hz with Q %g is not a filter", where, b.FilterType, b.Fc, b.Q)
++		}
++	default:
++		return fmt.Errorf("%s is a %s, which this octave chain does not know", where, b.FilterType)
++	}
++	if math.Abs(b.GaindB) > 30 {
++		return fmt.Errorf("%s asks for %+g dB", where, b.GaindB)
++	}
++	return nil
++}
++
++func designOctaveBiquads(defs []peqFilter) ([]*biquad, error) {
++	out := make([]*biquad, 0, len(defs))
++	for _, b := range defs {
++		f, err := designOctaveBiquad(b)
++		if err != nil {
++			return nil, err
++		}
++		if err := checkStableFilter(f, b.FilterType); err != nil {
++			return nil, err
++		}
++		out = append(out, f)
++	}
++	return out, nil
++}
++
++func designOctaveBiquad(b peqFilter) (*biquad, error) {
++	switch b.FilterType {
++	case "LOW_PASS", "HIGH_PASS", "ALL_PASS":
++		return newPassBiquad(b.FilterType, b.Fc, b.Q, Rate), nil
++	case "LOW_SHELF":
++		return newVendorLowShelf(b.Fc, b.GaindB, Rate), nil
++	case "HIGH_SHELF":
++		return newVendorHighShelf(b.Fc, b.GaindB, Rate), nil
++	case "PEAK":
++		return newVendorPeak(b.Fc, b.GaindB, b.Q, Rate), nil
++	case "LOW_SHELF_CB", "HIGH_SHELF_CB", "PEAK_CB":
++		return newCookbook(b.FilterType, b.Fc, b.Q, b.GaindB, Rate), nil
++	}
++	return nil, fmt.Errorf("asp: octave filter %q is not known", b.FilterType)
++}
++
++func newPassBiquad(kind string, fc, q float64, rate int) *biquad {
++	w := 2 * math.Pi * fc / float64(rate)
++	cw, sw := math.Cos(w), math.Sin(w)
++	al := sw / (2 * q)
++	a0 := 1 + al
++	var b0, b1, b2, a1, a2 float64
++	switch kind {
++	case "LOW_PASS":
++		b0, b1, b2 = (1-cw)/2/a0, (1-cw)/a0, (1-cw)/2/a0
++		a1, a2 = -2*cw/a0, (1-al)/a0
++	case "HIGH_PASS":
++		b0, b1, b2 = (1+cw)/2/a0, -(1+cw)/a0, (1+cw)/2/a0
++		a1, a2 = -2*cw/a0, (1-al)/a0
++	case "ALL_PASS":
++		b0, b1, b2 = (1-al)/a0, -2*cw/a0, (1+al)/a0
++		a1, a2 = -2*cw/a0, (1-al)/a0
++	}
++	return &biquad{b0: b0, b1: b1, b2: b2, a1: a1, a2: a2}
++}
++
++func checkStableFilter(f *biquad, what string) error {
++	if math.IsNaN(f.a1) || math.IsNaN(f.a2) || math.Abs(f.a2) >= 1 || math.Abs(f.a1) >= 1+f.a2 {
++		return fmt.Errorf("asp: octave %s biquad is unstable (a1 %g, a2 %g)", what, f.a1, f.a2)
++	}
++	return nil
++}
++
++func readOctaveCoeffs(path string) ([]iirSection, int, error) {
++	out, delay, err := readOctaveCoeffsFlat(path)
++	if err != nil {
++		return nil, 0, err
++	}
++	if len(out) == 0 {
++		return nil, 0, fmt.Errorf("%s: no non-identity biquads", path)
++	}
++	return out, delay, nil
++}
++
++// readOctaveCoeffsFlat is readOctaveCoeffs allowing a file that bypasses everything (all
++// sections zero or identity), which is how the stock RoomEQ_Freespace.cfg is written.
++func readOctaveCoeffsFlat(path string) ([]iirSection, int, error) {
++	raw, err := os.ReadFile(path)
++	if err != nil {
++		return nil, 0, err
++	}
++	var f struct {
++		Coefficients []float64 `json:"Coefficients"`
++		Delay        int       `json:"Phase Compensation Integer Delay"`
++	}
++	if err := json.Unmarshal(stripComments(raw), &f); err != nil {
++		return nil, 0, fmt.Errorf("%s: %w", path, err)
++	}
++	c := f.Coefficients
++	if len(c) == 0 || len(c)%20 != 0 {
++		return nil, 0, fmt.Errorf("%s: %d coefficients, not sets of four biquads", path, len(c))
++	}
++	var out []iirSection
++	for set := 0; set < len(c); set += 20 {
++		for k := range 4 {
++			at := func(i int) float64 { return float64(float32(c[set+i])) }
++			s := iirSection{a1: at(k), a2: at(4 + k), b0: at(8 + k), b1: at(12 + k), b2: at(16 + k)}
++			zero := math.Abs(s.a1) < 1e-15 && math.Abs(s.a2) < 1e-15 && math.Abs(s.b0) < 1e-15 && math.Abs(s.b1) < 1e-15 && math.Abs(s.b2) < 1e-15
++			identity := math.Abs(s.a1) < 1e-15 && math.Abs(s.a2) < 1e-15 && math.Abs(s.b0-1) < 1e-9 && math.Abs(s.b1) < 1e-15 && math.Abs(s.b2) < 1e-15
++			if zero || identity {
++				continue
++			}
++			if math.Abs(s.a2) >= 1 || math.Abs(s.a1) >= 1+s.a2 {
++				return nil, 0, fmt.Errorf("%s: biquad %d is unstable (a1 %g, a2 %g)", path, len(out)+1, s.a1, s.a2)
++			}
++			out = append(out, s)
++		}
++	}
++	return out, f.Delay, nil
++}
++
++func octaveSectionsToBiquads(s []iirSection) ([]*biquad, error) {
++	out := make([]*biquad, 0, len(s))
++	for _, v := range s {
++		f := &biquad{b0: v.b0, b1: v.b1, b2: v.b2, a1: v.a1, a2: v.a2}
++		if err := checkStableFilter(f, "coefficient"); err != nil {
++			return nil, err
++		}
++		out = append(out, f)
++	}
++	return out, nil
++}
++
++func newBiquadCascade(fs []*biquad) cascade { return cascade(fs) }
++
++func cloneBiquads(in []*biquad) []*biquad {
++	out := make([]*biquad, len(in))
++	for i, f := range in {
++		c := *f
++		c.z1, c.z2 = 0, 0
++		out[i] = &c
++	}
++	return out
++}
++
++func ahead(ms float64) time.Duration {
++	if ms <= 0 {
++		ms = 2
++	}
++	return time.Duration(ms * float64(time.Millisecond))
++}
+diff --git a/echod/internal/lib/asp/octave_test.go b/echod/internal/lib/asp/octave_test.go
+new file mode 100644
+index 00000000..8b9dd57f
+--- /dev/null
++++ b/echod/internal/lib/asp/octave_test.go
+@@ -0,0 +1,102 @@
++package asp
++
++import (
++	"math"
++	"os"
++	"testing"
++)
++
++// TestLoadOctaveTuning needs a copy of a unit's own /vendor/etc/audio-algorithms directory (the
++// vendor coefficients are not shipped here). Set ECHOLOCAL_OCTAVE_DIR to run it.
++func TestLoadOctaveTuning(t *testing.T) {
++	dir := os.Getenv("ECHOLOCAL_OCTAVE_DIR")
++	if dir == "" {
++		t.Skip("set ECHOLOCAL_OCTAVE_DIR to a copy of the Echo Studio's /vendor/etc/audio-algorithms")
++	}
++	o, err := LoadOctave([]string{dir})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := len(o.VolumeTable()); got != 31 {
++		t.Errorf("volume table has %d steps, want 31", got)
++	}
++	if o.Delay() <= 0 {
++		t.Errorf("delay %d, want positive", o.Delay())
++	}
++	l := make([]float32, 1024)
++	r := make([]float32, 1024)
++	for i := range l {
++		l[i] = 0.25 * float32(math.Sin(2*math.Pi*100*float64(i)/Rate))
++		r[i] = 0.25 * float32(math.Sin(2*math.Pi*1000*float64(i)/Rate))
++	}
++	out := o.Process(l, r)
++	for d, ch := range out {
++		var peak float32
++		for _, v := range ch {
++			if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
++				t.Fatalf("driver %d produced %v", d, v)
++			}
++			if v < 0 {
++				v = -v
++			}
++			peak = max(peak, v)
++		}
++		if peak > 1.0 {
++			t.Errorf("driver %d peak %g exceeds full scale", d, peak)
++		}
++		t.Logf("driver %d (%s) peak %.4f", d, octaveDriverNames[d], peak)
++	}
++}
++
++func TestLoadOctaveRoomPlacements(t *testing.T) {
++	dir := os.Getenv("ECHOLOCAL_OCTAVE_DIR")
++	if dir == "" {
++		t.Skip("set ECHOLOCAL_OCTAVE_DIR to a copy of the Echo Studio's /vendor/etc/audio-algorithms")
++	}
++	o, err := LoadOctave([]string{dir})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if o.Room() != RoomWall {
++		t.Fatalf("default room = %q, want %q", o.Room(), RoomWall)
++	}
++	for _, room := range RoomChoices() {
++		if !o.SetRoom(room) {
++			t.Errorf("SetRoom(%q) failed", room)
++			continue
++		}
++		if o.Room() != room {
++			t.Errorf("after SetRoom(%q), Room() = %q", room, o.Room())
++		}
++		l := make([]float32, 512)
++		r := make([]float32, 512)
++		for i := range l {
++			l[i] = 0.1 * float32(math.Sin(2*math.Pi*200*float64(i)/Rate))
++			r[i] = l[i]
++		}
++		out := o.Process(l, r)
++		for d, ch := range out {
++			for _, v := range ch {
++				if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || v > 1 || v < -1 {
++					t.Fatalf("room %q driver %d produced %v", room, d, v)
++				}
++			}
++		}
++	}
++	if !o.SetRoom("") || o.Room() != RoomWall {
++		t.Errorf("empty room choice should select Wall, got %q", o.Room())
++	}
++	if o.SetRoom("bogus") {
++		t.Error("unknown room placement was accepted")
++	}
++	free := iirResponse(o.roomChoices[RoomFreespace], 100)
++	if math.Abs(free) > 1e-6 {
++		t.Errorf("Freespace response at 100 Hz = %.3f dB, want bypass 0", free)
++	}
++	wall := iirResponse(o.roomChoices[RoomWall], 100)
++	corner := iirResponse(o.roomChoices[RoomCorner], 100)
++	t.Logf("room EQ response at 100 Hz: Wall %.3f dB, Corner %.3f dB, Freespace %.3f dB", wall, corner, free)
++	if math.Abs(wall-corner) < 0.01 {
++		t.Errorf("Wall %.3f dB and Corner %.3f dB look identical", wall, corner)
++	}
++}
+diff --git a/echod/internal/update/arch_dot.go b/echod/internal/update/arch_dot.go
+index 189188a9..02413708 100644
+--- a/echod/internal/update/arch_dot.go
++++ b/echod/internal/update/arch_dot.go
+@@ -1,4 +1,4 @@
+-//go:build dot && !donut && !cannoli
++//go:build dot && !donut && !cannoli && !octave
+ 
+ package update
+ 
+diff --git a/echod/internal/update/arch_octave.go b/echod/internal/update/arch_octave.go
+new file mode 100644
+index 00000000..a305154c
+--- /dev/null
++++ b/echod/internal/update/arch_octave.go
+@@ -0,0 +1,10 @@
++//go:build dot && octave
++
++package update
++
++// archSuffix keeps an octave build from ever picking a techo5-dot arm-dot asset. If octave
++// releases are published later, its rootfs is keyed arm-octave.
++const archSuffix = "-octave"
++
++// rootfsArch is the key this device's root filesystem is published under.
++func rootfsArch() string { return arch }
+diff --git a/echod/internal/update/arch_octave_test.go b/echod/internal/update/arch_octave_test.go
+new file mode 100644
+index 00000000..fcceec81
+--- /dev/null
++++ b/echod/internal/update/arch_octave_test.go
+@@ -0,0 +1,23 @@
++//go:build dot && octave
++
++package update
++
++import (
++	"runtime"
++	"testing"
++)
++
++func TestOctaveHasNoDotReleaseChannel(t *testing.T) {
++	if archSuffix != "-octave" {
++		t.Fatalf("octave archSuffix is %q, want -octave", archSuffix)
++	}
++	if got, want := rootfsArch(), runtime.GOARCH+"-octave"; got != want {
++		t.Fatalf("octave rootfsArch is %q, want %s", got, want)
++	}
++	if Published() {
++		t.Fatal("octave build publishes an update channel before octave releases exist")
++	}
++	if got := Stable.URL(); got != "" {
++		t.Fatalf("octave stable channel URL is %q, want empty", got)
++	}
++}
+diff --git a/echod/internal/update/releases_dot.go b/echod/internal/update/releases_dot.go
+index e93baa20..ea805abc 100644
+--- a/echod/internal/update/releases_dot.go
++++ b/echod/internal/update/releases_dot.go
+@@ -1,4 +1,4 @@
+-//go:build dot
++//go:build dot && !octave
+ 
+ package update
+ 
+diff --git a/echod/internal/update/releases_octave.go b/echod/internal/update/releases_octave.go
+new file mode 100644
+index 00000000..376e8ae6
+--- /dev/null
++++ b/echod/internal/update/releases_octave.go
+@@ -0,0 +1,9 @@
++//go:build dot && octave
++
++package update
++
++// The Echo Studio (octave) port has no release channel yet. Keeping this empty means
++// update.Published() is false: echod never checks techo5-dot releases and Home Assistant never
++// offers an Echo Dot 2 rootfs to an octave build. Give this its own releases URL only once
++// octave rootfs assets are published and tested.
++const releases = ""

@@ -16,10 +16,10 @@
 | CPU / RAM | quad-core ARM; 512 MiB RAM at `0x40000000` (`reg = <0x0 0x40000000 0x0 0x20000000>`) |
 | Storage | eMMC: 4 MiB boot0 + 4 MiB boot1 areas, ~7.8 GB user area with 16-entry GPT |
 | Boot chain | BootROM -> preloader (boot0) -> LK (`lk_a`/`lk_b`) + TEE/ATF (`tee1`/`tee2`) -> boot (`boot_a`/`boot_b`) -> system (`system_a`/`system_b`) |
-| Kernel | Amazon Linux `4.4.22+` ARM64 (signed boot image), with 32-bit ARMv7 compat support for userland |
+| Kernel | Amazon Linux `4.4.22+` ARM64 (stock kernel code; boot image appended DTBs patched to disable `vbusdetect_gpio`), with 32-bit ARMv7 compat support for userland |
 | Userland in this port | armv7/musl Alpine 3.24.2 + techo5 (`echod`) from a persistent rootfs store on `userdata` |
 | Audio capture | 7-microphone array through iCE40UP5K FPGA (`amzn-mt-spi-pcm`) + 2x TLV320ADC5140 (i2c 0x4c/0x4d) |
-| Audio playback | CS42526 codec on `i2c@1100b000` (0x4c), `HMDI_PLayback` PCM dev 0, 48 kHz S16 stereo |
+| Audio playback | CS42526 codec on `i2c@1100b000` (0x4c), `HMDI_PLayback` PCM dev 0, 48 kHz S16, 6 channels (5 drivers plus one unused) |
 | LED ring | 2x TI LP5036 on `i2c@11009000` (0x30, 0x31), 24 RGB modules in 12 logical segments |
 | Wi-Fi | MediaTek MT7668 SDIO on `mmc@11130000`; modules `wlan_mt76x8_sdio*.ko` |
 | Buttons | `volumeup` GPIO93, `volumedown` GPIO92, `action` GPIO42 (all active-low); `mute` GPIO14 (active-high) |
@@ -99,8 +99,11 @@ success 1), selecting slot B.
   load `0x40080000`, ramdisk load `0x44000000`, tags `0x4e000000`, cmdline
   starts with `bootopt=64S3,32N2,64N2 buildvariant=user veritykeyid=...`.
   Kernel payload is 6,227,568 B; inside is an MTK GFH wrapper with the gzip
-  kernel at offset 512 (decompressed ~11.98 MiB). The stock kernel has built-in
-  audio/USB/MT7668 support and `CONFIG_COMPAT=y`.
+  kernel at offset 512 (decompressed ~11.98 MiB) followed by 19 appended DTBs
+  (including five Octave ones). The stock kernel has built-in audio/USB/MT7668
+  support and `CONFIG_COMPAT=y`. The builder renames `vbusdetect_gpio` to
+  `vbusdetect_gpix` in the five Octave DTBs to avoid the stock VBUS IRQ race;
+  the compressed kernel Image stays unchanged.
 * Debug: stock kernel's Android USB gadget (`/sys/class/android_usb/android0`)
   is used for the CDC-ACM console (`functions=acm`, VID `0e8d`, PID `2000`).
   `CONFIG_DEVTMPFS` is off, so init/rootfs create `/dev` nodes manually.
@@ -117,7 +120,14 @@ success 1), selecting slot B.
   Hardware period minimum is 513 frames (13,851 B) and 1–10 periods; echod
   opens it with period=513, periods=2 while application frames stay 20 ms.
   The 2x TLV320ADC5140 converters provide 4 channels each (7 used),
-  `Ch1..4 Gain A/B` 0–42 dB. The iCE40UP5K-UWG30 FPGA (rev 209 accepted range
+  `Ch1..4 Gain A/B` 0-42 dB. Echod applies the unit's factory microphone
+  calibration from `/proc/idme/miccal.0..6` (Q14 fixed point, 16384 = 0 dB,
+  one value per captured microphone channel) to decoded microphone samples and
+  to the center-mic diagnostic path; the playback reference is not trimmed.
+  The values are device-specific and read at run time, never stored in the
+  image or repository. With the 20 dB default gain, speech from the front
+  measured within about 2 dB across all seven channels, so no further gain
+  change was needed. The iCE40UP5K-UWG30 FPGA (rev 209 accepted range
   30–251) is reset on GPIO18, SPI mode 3 @ 100 MHz on `spi@1100c000`, CDONE on
   GPIO99, and requests `i2s_to_spi_v209.bin` (104,177 B) which is embedded in
   the stock kernel via `CONFIG_EXTRA_FIRMWARE`, not in `/system/vendor/firmware`.
@@ -126,17 +136,64 @@ success 1), selecting slot B.
 * **Playback (CS42526):** physical speaker path is PCM device 0
   (`HMDI_PLayback` -> HDMIO backend -> `cs42526` on `i2c@1100b000` at 0x4c,
   reset GPIO10); device 6 (`DL1_Playback`) only reaches a dummy I2S backend.
-  CS42526 supports only 48 kHz, S16_LE stereo. Controls include
+  CS42526 takes 48 kHz, S16_LE, up to 8 channels; the Studio uses six: the
+  five drivers in the order woofer, tweeter, mid right, mid top, mid left,
+  plus one unused channel. Controls include
   `CS42526 Volume Control AOUT1/2/3` (0.5 dB steps, 255 = 0 dB),
   `CS42526 SHUTDOWN`, `CS42526 Init`, `Ext_Speaker_Amp_Switch`,
   `Ext_Speaker_Amp_Mute`. Stock `mixer_paths.xml` sets near-maximum volume and
-  unmutes the external amp; echod instead fixes AOUT at 200 (-27.5 dB) and
-  gates the amp off/muted when idle. Woofer fault GPIO27 and OTW GPIO43
-  (active-low) are present in the DT.
+  unmutes the external amp; echod fixes the AOUTs at 240 (-7.5 dB), enables
+  `Woofer Fault Handler`, and gates the amp off/muted when idle. Woofer fault
+  GPIO27 and OTW GPIO43 (active-low) are present in the DT.
+* **Line in (3.5 mm combo jack):** the analog input is digitized by the CS42526
+  ADC and captured through `AIN Mux` EXT ADC, `O09 I03 Switch` / `O10 I04 Switch`
+  and the VUL front end as PCM device 2 (`MultiMedia1_Capture`), 48 kHz S16_LE
+  stereo. The stock `Aux_Audio_Enable` control is already set by
+  `routeInputsOctave`. A phone or portable source measured around -50 dBFS RMS
+  at 0 dB, so echod's `linein` feature (octave only) sets `CS42526 ADC Gain` to
+  30 (+15 dB, the maximum) and applies a fixed +15 dB digital boost with a
+  per-block peak limiter. That puts the measured music near -20 dBFS RMS, close
+  to streaming playback at the same volume step, while hotter sources are turned
+  down before clipping. The feature plays a live source through the speaker as a
+  received track named "Line In" and exposes a **Line in** switch (on by
+  default). The combo jack's optical mini-TOSLINK input goes to the MT8167 S/PDIF
+  receiver (PCM device 10, `ULM_Capture`, with `SPDIF In En`) and is not wired
+  into this port yet.
 * Echod's `routeInputsOctave` writes the stock capture route (AIN Mux EXT ADC,
   DAIBT Mux MRG, AFE/ADC5140 slot offsets/digital volumes/DRE/reset, Aux audio,
-  SPDIF) and sets analog gains. Capture/playback tuning is intentionally
-  conservative for the first port (`DriverTuning=false`).
+  SPDIF) and sets analog gains.
+* **Playback chain:** the unit's own `/vendor/etc/audio-algorithms` files are
+  copied once from `system_a` into `/store/techo5/audio-algorithms` by the
+  rootfs boot script; they are vendor data and never go into the rootfs or
+  repository. Echod loads `AFE.cfg`, `GlobalEQ.cfg`, `UserEQ.cfg`,
+  `CEQ_Singleton_Left/Right.cfg`, the stock room filters `RoomEQ_Corner.cfg`,
+  `RoomEQ_Wall.cfg` and `RoomEQ_Freespace.cfg`, `VolEQ_10..100.cfg`,
+  `Crossover_Singleton_*`, the vendor-matching `DEQ_*` files and the
+  `music_volTab`. It runs stereo through the content/user/room/volume EQ,
+  splits it with the stock `MatrixMixerSingleton` weights into the five driver
+  channels, applies each driver's crossover and DEQ (including the tweeter
+  phase delay), and runs a per-driver full-band limiter using the
+  `Full Band Limiter` settings from `AFE.cfg`. A +4 dB low shelf below 120 Hz
+  is applied in front of the matrix for a more obvious default bass response,
+  and the hot woofer throttle follows `Woofer Audio Throttling`. The **Room
+  placement** select in Home Assistant chooses Corner, Wall (default) or
+  Freespace; the room cascade switches coefficients in place, keeping filter
+  history, and Freespace is the stock bypass file (identity, no room EQ). At
+  100 Hz the loaded filters measure about -3.1 dB on Wall and -6.2 dB on
+  Corner. The stock `ALEX Driver Correction` module loads the unit's own
+  `ALEXDriverCorrectionConfig*.cfg` files (vendor-matching `TYM_` / `GGE_`
+  variants when present) and runs its enabled protection stages after each
+  driver's full-band limiter: the peak voltage compressor on the woofer and the
+  three mids (`threshold_voltage` 16.34 V woofer, 14.3 V mids; attack 1-2 ms,
+  release 20-100 ms) and the thermal compressor on all five drivers using the
+  two-node voice-coil/magnet thermal model (`rvc_25`, `r_tv`, `r_tm`, `c_tv`,
+  `c_tm`; thresholds 150 C, tweeter magnet 100 C). The thermal gain is a
+  conservative proportional reduction once a node passes its limit. The
+  excursion, crash and high-pass voltage compressors are disabled in the stock
+  configs; the nonlinear Bl(x)/Kms(x)/Le(x) driver correction is not ported.
+  The full-band limiters, woofer throttle and lowered CS42526 output remain the
+  safety backstop. If any required tuning file is missing, echod logs the error
+  and falls back to the safe untuned two-channel path.
 
 ## 6. LEDs
 
@@ -145,8 +202,13 @@ each (24 total; sysfs `lp5036:ledmod_0`..`lp5036:ledmod_23`, attributes
 include `color`/`multi_intensity`, `brightness`, `max_brightness`, `trigger`).
 The 12 logical ring segments each drive two adjacent modules; `echod` scans
 contiguous numeric module directories and maps segment n to modules 2n/2n+1
-(`classPerSeg = count / 12`). Ring physical order assumes sequential
-`ledmod_0..23`; verify visually if an effect looks mirrored.
+(`classPerSeg = count / 12`). Verified on hardware on 2026-12-28 with a
+red/green/blue/white repeating pattern: `ledmod_0..23` run sequentially
+clockwise seen from above, each pair spans one equal 30-degree segment with no
+split colors, and the RGB order is correct. Segment 0 starts at the bottom
+between the volume-up and volume-down buttons (modules 0/1) and segment 11 ends
+back at its counterclockwise edge (modules 22/23); increasing segment index is
+clockwise.
 
 ## 7. Wi-Fi and Bluetooth
 
@@ -167,9 +229,14 @@ contiguous numeric module directories and maps segment n to modules 2n/2n+1
   association request; the AP sees mismatched RSNEs and drops the station.
   Build `wpa_supplicant` with `techo5-dot/tools/linux/build-wpa-supplicant.sh`
   (the same fix used for the donut/MT7668 class) and pass it to the builder.
-* Bluetooth audio is not part of this port; the minimal octave rootfs focuses
-  on Wi-Fi, voice/HA, LED and buttons. (`btmtksdio.ko` exists in the stock
-  system modules but no Bluetooth stack is wired into this port.)
+* **Streaming:** the rootfs carries D-Bus, Avahi, BlueZ/bluez-alsa, the patched
+  `techo5-librespot` receiver, the AirPlay receivers and `btbridge` with the
+  built Bluetooth modules when supplied. Spotify Connect, AirPlay (AirPlay 2
+  when built, classic fallback), DLNA audio, Bluetooth audio and the 3.5 mm
+  analog line-in pass-through work as switches/features in Home Assistant.
+  Bluetooth uses Amazon's `btmtksdio.ko` and firmware adopted from the unit's
+  own `system_a`; DLNA video needs a separate `techo5-ffmpeg` build, and optical
+  line-in is not wired in yet.
 
 ## 8. Buttons, privacy mute, watchdog, power
 
@@ -180,12 +247,17 @@ contiguous numeric module directories and maps segment n to modules 2n/2n+1
   (`/sys/devices/platform/gpio-privacy/state`, write `1` to `enable` to cut
   microphones). Software can engage it, but **only a physical mute-button
   press releases the hardware latch**; echod's latch returns `errButtonOnly`
-  for software unmute and voice turns refuse while muted.
+  for software unmute and voice turns refuse while muted. The mute button's own
+  red LED follows the hardware latch, so it lights whenever the microphones are
+  cut. The 24-module ring stays dark by default while muted; the **Ring while
+  muted** select in Home Assistant can run any ring effect in red if wanted.
 * MTK watchdog resets after ~5 s unless fed; the techo5 ramdisk opens
   `/dev/watchdog` in the first seconds and re-roots a feeder across
-  `switch_root` so only one process holds it. The stock kernel occasionally
-  resets ~8–9 s after `fastboot continue` (even with a minimal initramfs);
-  the host `--boot-techo5` loop retries the whole chain.
+  `switch_root` so only one process holds it. The older intermittent reset at
+  ~8-9 s after `fastboot continue` was the stock VBUS-detect IRQ race; the
+  boot image disables `vbusdetect_gpio` in the appended Octave DTBs (see
+  `docs/boot-chain.md` section 5). The host `--boot-techo5` loop still retries
+  the whole chain as a fallback.
 * Power: barrel input; smart-plug power cycling must allow ~5 s for internal
   capacitance to drain off USB. Action button hold at power-on enters BootROM
   on early units; without a host serving BootROM the window times out and
@@ -193,6 +265,27 @@ contiguous numeric module directories and maps segment n to modules 2n/2n+1
 
 ## 9. Security state and extraction boundaries
 
+* Remote access: the setup page is served by echod at
+  `http://<device>:8181/setup` only while open. It is off by default and opens
+  by holding Action for 0.7 s or with the Home Assistant switch; a browser is
+  then let in by a press on the unit, and the page closes after 7 minutes idle
+  or an hour at most. Logs, diagnostics and settings require that session.
+  SSH is off by default and keys-only: echod starts dropbear with `-s` on port
+  22 after an authorized key is stored and the SSH switch is on (the Home
+  Assistant `ssh_keys` action sends keys over the encrypted link). Key files
+  live in `/data/misc/echolocal/ssh`, host keys in
+  `/data/techo5-linux/dropbear`; `/root/.ssh` and `/etc/dropbear` are
+  symlinks to those private userdata paths. Rescue uses the same host key and
+  authorized key on port 22 when a key is present.
+* Hardening: `techo5-firewall` sets INPUT policy DROP and allows only the
+  service ports; boot applies `hidepid=2`, `dmesg_restrict=1`,
+  `kptr_restrict=1` and the protected link/fifo/regular sysctls the kernel
+  supports; `/data/misc/echolocal`, `/data/techo5-linux`, SSH directories and
+  logs are root-only; the builder removes Avahi's SSH service files. The
+  rootfs slot directory is chmod 0755 so Avahi and the streaming receivers can
+  traverse `/`. `echod tools security-check` passes the sysctl, firewall,
+  open-port and permission checks; it still reports the writable root and
+  `/store` because both are on userdata for this port.
 * Tested unit read via BootROM `GET_TARGET_CONFIG`: `0xE5` low bits
   `SBC=1, SLA=0, DAA=1`. Secure boot is enforced by the preloader; the
   tethered chain bypasses only the production-key RSA check in SRAM for that

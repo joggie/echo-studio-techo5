@@ -11,7 +11,10 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
 
 $BB mount -t proc proc /proc
+$BB mount -o remount,hidepid=2 /proc 2>/dev/null
 $BB mount -t sysfs sysfs /sys
+[ -w /proc/sys/kernel/dmesg_restrict ] && echo 1 > /proc/sys/kernel/dmesg_restrict 2>/dev/null
+[ -w /proc/sys/kernel/kptr_restrict ] && echo 1 > /proc/sys/kernel/kptr_restrict 2>/dev/null
 $BB mount -t tmpfs -o mode=0755 tmpfs /dev
 $BB mkdir -p /dev/pts /dev/shm /run /tmp /data /store /newroot
 $BB mknod -m 600 /dev/console c 5 1
@@ -164,6 +167,28 @@ case " $($BB cat /proc/cmdline 2>/dev/null) " in
 esac
 [ -n "$FORCE_RESCUE" ] || boot_slot
 say "rescue mode: no slot booted"
+
+# SSH in rescue uses the same userdata keys and host key as a slot boot. No key, no server.
+rescue_ssh() {
+	pidof dropbear > /dev/null && return 0
+	local keys=/data/misc/echolocal/ssh hostkeys=/data/techo5-linux/dropbear
+	[ -s $keys/authorized_keys ] || keys=/data/techo5-linux/ssh
+	[ -x /usr/sbin/dropbear ] && [ -s $keys/authorized_keys ] || return 0
+	$BB mkdir -p $hostkeys /root
+	$BB chmod 700 $hostkeys /root
+	[ -s $hostkeys/dropbear_ed25519_host_key ] || [ ! -s /data/techo5-linux/ssh/dropbear_ed25519_host_key ] ||
+		$BB cp /data/techo5-linux/ssh/dropbear_ed25519_host_key $hostkeys/
+	[ -s $hostkeys/dropbear_ed25519_host_key ] ||
+		/usr/bin/dropbearkey -t ed25519 -f $hostkeys/dropbear_ed25519_host_key > /dev/null 2>&1
+	$BB ln -sfn $keys /root/.ssh
+	[ -s /data/techo5-linux/dropbear.log ] || (umask 077; : > /data/techo5-linux/dropbear.log)
+	/usr/sbin/dropbear -s -p 22 -r $hostkeys/dropbear_ed25519_host_key >> /data/techo5-linux/dropbear.log 2>&1 &&
+		say "rescue ssh on port 22"
+}
+
+for t in slotctl wifi-set to-twrp techo5-net; do $BB ln -sfn /usr/local/sbin/$t /usr/sbin/$t; done
+/usr/local/sbin/techo5-firewall > /dev/null 2>&1 && say "firewall up" || say "firewall not applied"
+rescue_ssh
 
 usb_console() {
 	local g=/sys/class/android_usb/android0 i sn

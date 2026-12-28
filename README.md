@@ -57,7 +57,7 @@ Layout of the default tethered port (the optional untethered route changes
 | --- | --- |
 | slot A (`lk_a`, `boot_a`, `system_a`) | stock Fire OS, never modified |
 | slot B (`lk_b`) | kaeru-patched stock LK (loaded by the tethered patched preloader each boot) |
-| slot B (`boot_b`) | stock signed ARM64 kernel + techo5 rescue/switch_root ramdisk (<= 16 MiB) |
+| slot B (`boot_b`) | stock ARM64 kernel code with patched appended DTBs + techo5 rescue/switch_root ramdisk (<= 16 MiB) |
 | slot B (`system_b`) | untouched |
 | `misc` | Amazon/MTK BCB: slot A prio 14, slot B prio 15, active slot B |
 | `expdb`, `swdl` | stock-empty (restored as part of the permanent layout) |
@@ -80,6 +80,14 @@ you the method, builders and restore tools, but **no donor preloader, TEE/LK
 image or crafted image**. We validated it on one unit. It is reversible with a
 verified backup, and nobody has independently reproduced it yet. Start with
 `docs/untethered.md`; the anti-rollback (RPMB) rules in §2 are mandatory.
+
+The rootfs also provides the TECHO5 setup page and keys-only SSH support. The
+setup page on port 8181 is off by default and opened by holding the Action
+button for 0.7 s or with the Home Assistant switch; a browser is then let in by
+a press on the unit. SSH is off until enabled with an authorized key; dropbear
+runs with password logins disabled. The boot script applies the inbound
+firewall, sets `/proc` hidepid and kernel log/pointer restrictions, and keeps
+SSH keys and host keys on userdata.
 
 ## Built with LLMs
 
@@ -235,17 +243,56 @@ Never commit `$WORK`, `$BACKUP`, `$HW`, `$BUILD` or logs.
 * **Anti-rollback/RPMB is a one-way door.** Never write RPMB. The untethered
   write tool reads RPMB block 0 read-only and stops unless `--ar-versions`
   matches. A bad RPMB write can permanently brick the unit.
-* **Intermittent early-boot reset**: the stock kernel occasionally resets
-  ~8–9 s after `fastboot continue`; the `--boot-techo5` loop absorbs it with
-  full power-cycle retries (10/10 cold starts validated, at most 2 attempts).
-  The ramdisk feeds the MTK watchdog across `switch_root` and keeps a 5-try
-  rescue guard.
-* **Audio defaults are safe/quiet**: CS42526 hardware volume is fixed low
-  (-27.5 dB) with an amp idle gate; vendor DSP/EQ tuning is not adopted
-  (`DriverTuning=false`). Playback is flat until measured.
+* **Early-boot reset fixed in the boot image**: the stock USB driver requested
+  the VBUS-detect IRQ before initializing the delayed work that its handler
+  schedules. When VBUS was high at boot, the IRQ handler hit a BUG in
+  `mod_timer()` and the kernel panicked and reset at ~8-9 s. The builder now
+  disables the `vbusdetect_gpio` property in the appended Octave DTBs, which
+  skips that IRQ path; the USB gadget still connects and the console works.
+  The `--boot-techo5` retry loop and watchdog feeder remain as fallbacks.
+* **Slot filesystem stays writable.** Rootfs slots and `/store` live on
+  userdata, so `echod tools security-check` still flags the read-only root and
+  `/store` check. The sysctl, firewall, open-port and permission checks pass.
+  SSH is keys-only and off unless enabled; the setup page requires an
+  on-device press.
+* **Audio uses the Studio's own five-driver tuning, with limits.** echod loads
+  the unit's own `audio-algorithms` files from the store (adopted from your
+  `system_a` at boot; never shipped here) and drives five channels (woofer,
+  tweeter, mid right, mid top, mid left) with the stock crossovers, driver EQ,
+  content/room/volume EQ, matrix and full-band limiters. CS42526 output stays
+  at 240 (-7.5 dB) with the amp idle gate. ALEX driver protection loads the
+  unit's own voltage and two-node thermal compressors from its
+  `ALEXDriverCorrectionConfig*.cfg` files: peak voltage on the woofer and mids
+  and coil/magnet temperature limits on all five drivers. The nonlinear
+  Bl(x)/Kms(x)/Le(x) correction and the excursion stages (disabled in the
+  stock configs) are not ported, so keep levels sensible. If the tuning files
+  are missing, playback falls back to the safe untuned two-channel path.
+  The 7-microphone array reads the unit's own factory trims from
+  `/proc/idme/miccal.0..6` at run time and applies them per channel; the values
+  are device-specific and never go into the image or repository. A **Room
+  placement** select (Corner, Wall, Freespace; default Wall) switches the stock
+  room EQ filters live in the five-driver chain, with Freespace as bypass.
+* **Home Assistant update card is disabled in this build.** echod reports
+  `v0.1.0-octave` and compiles no update channel for octave (no `techo5-dot`
+  releases, and its architecture key is `arm-octave`). Older `v0.0.0-dev`
+  builds offered the Echo Dot 2 release, which must not be installed; reload
+  the ESPHome integration or restart Home Assistant if the old card is still
+  shown.
 * **Privacy mute latch**: the stock `gpio-privacy` driver can be engaged by
   software, but only a physical mute-button press releases the hardware latch.
-* **Bluetooth audio is not part of this port**; Wi-Fi/voice/HA/LED/buttons are.
+  The mute button's red LED lights while cut; choose an effect for **Ring while
+  muted** in Home Assistant if the full ring should also show it.
+* **Streaming:** Spotify Connect (librespot), AirPlay, DLNA audio and Bluetooth
+  audio work when the rootfs has the matching packages and built binaries.
+  AirPlay uses the patched AirPlay 2 shairport-sync and nqptp when built, or
+  Alpine's classic receiver as fallback. Bluetooth uses Amazon's btmtksdio
+  adopted from your own `system_a` plus built Bluetooth modules, BlueZ and
+  bluez-alsa. DLNA video needs a separate techo5-ffmpeg build. Wi-Fi, voice, HA,
+  LED and buttons work.
+* **Line in:** the 3.5 mm analog input is captured through the CS42526 ADC
+  (`hw:0,2`) and played through the speaker as a received track named "Line In".
+  A **Line in** switch in Home Assistant (on by default) turns the pass-through
+  off; the optical mini-TOSLINK path is not wired into this port yet.
 * **No prebuilt binaries or firmware** are provided; builds use your own
   backup/extracted inputs and upstream source.
 

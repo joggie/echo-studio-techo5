@@ -132,7 +132,7 @@ def cmd_write(acm: Acm, host: str, port: int, image: pathlib.Path, expected_size
     if h.hexdigest() != expected_sha:
         raise SystemExit(f'{image}: backup SHA256 does not match manifest')
     acm.run(f"rm -f /tmp/ud-write.rc /tmp/ud-write.err; "
-            f"(/bin/busybox.static nc -l -p {port} < /dev/null | /bin/busybox.static dd of=/dev/mmcblk0p16 bs=1M 2>/tmp/ud-write.err; "
+            f"(/bin/busybox.static nc -l -s 0.0.0.0 -p {port} < /dev/null | /bin/busybox.static dd of=/dev/mmcblk0p16 bs=1M 2>/tmp/ud-write.err; "
             f"sync; echo $? >/tmp/ud-write.rc) >/dev/null 2>&1 & echo UD_RECV_STARTED")
     s = connect(host, port)
     s.settimeout(30)
@@ -167,7 +167,7 @@ def cmd_write(acm: Acm, host: str, port: int, image: pathlib.Path, expected_size
 
 
 def cmd_verify(acm: Acm, host: str, port: int, expected_size: int, expected_sha: str):
-    acm.run(f"(/bin/busybox.static dd if=/dev/mmcblk0p16 bs=1M 2>/dev/null | /bin/busybox.static nc -l -p {port}) >/dev/null 2>&1 & echo UD_SEND_STARTED")
+    acm.run(f"(/bin/busybox.static dd if=/dev/mmcblk0p16 bs=1M 2>/dev/null | /bin/busybox.static nc -l -s 0.0.0.0 -p {port}) >/dev/null 2>&1 & echo UD_SEND_STARTED")
     s = connect(host, port)
     s.settimeout(60)
     h = hashlib.sha256()
@@ -203,7 +203,10 @@ def main():
     ap.add_argument('--backup-dir', type=pathlib.Path,
                     default=pathlib.Path(os.environ.get('OCTAVE_BACKUP_DIR', 'backup')),
                     help='directory holding your own octave backup and manifest.json')
-    ap.add_argument('--port', type=int, default=9104)
+    ap.add_argument('--port', type=int, default=8181,
+                    help='TCP port for the userdata write (firewall allows 8181)')
+    ap.add_argument('--port2', type=int, default=8928,
+                    help='TCP port for the userdata readback (firewall allows 8928)')
     a = ap.parse_args()
     if not a.host:
         raise SystemExit('set --host to the device Wi-Fi IPv4 address or export OCTAVE_DEVICE_HOST')
@@ -213,7 +216,7 @@ def main():
         if a.action in ('write', 'both'):
             cmd_write(acm, a.host, a.port, image, size, sha)
         if a.action in ('verify', 'both'):
-            cmd_verify(acm, a.host, a.port + 1, size, sha)
+            cmd_verify(acm, a.host, a.port2, size, sha)
     finally:
         acm.close()
 

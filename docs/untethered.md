@@ -63,7 +63,7 @@ power-on (Action not required; if held, BootROM times out after ~4-5 s)
   -> payload loads kaeru LK from expdb to 0x41e00000, returns -1
   -> preloader falls back to stock tee2; AR gate (PL=TEE=LK=1) passes
   -> jumps to kaeru LK; kaeru ignores stock Action-key fastboot trigger
-  -> boot_b (stock signed ARM64 kernel + techo5 ramdisk) -> techo5
+  -> boot_b (stock ARM64 kernel code with patched appended DTBs + techo5 ramdisk) -> techo5
   -> USB 0e8d:2000 product "Echo Studio Linux", echod running
 ```
 
@@ -452,10 +452,12 @@ cat /run/techo5/slot
 cat /etc/techo5-release
 ```
 
-The stock kernel can still hit the intermittent early-boot reset described in
-`troubleshooting.md`. Without a host, a reset goes back through the
-BootROM/preloader chain and boots again. If Action is held, the BootROM waits
-its 4 to 5 second window first. If you end up in fastboot instead, either the
+The boot image from the current builder disables the stock VBUS-detect IRQ
+race that caused the old intermittent early-boot reset; see
+`docs/boot-chain.md` section 5. If you still boot an older image or hit any
+other reset, the chain goes back through the BootROM/preloader on its own. If
+Action is held, the BootROM waits its 4 to 5 second window first. If you end
+up in fastboot instead, either the
 expdb kaeru image does not have the GPIO42 patch or it is not the image you
 wrote, or a volume/BCB/RTC/IDME boot mode got selected.
 

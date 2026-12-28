@@ -23,7 +23,7 @@ Power-on / Action held
   -> LK (slot B: lk_b; stock base 0x41E00000, data size 0x39E6C)
        * loads TEE/ATF (tee1/tee2, verified), boot image from boot_b
        * stock path NOPs/appends skip_initramfs for system-as-root Fire OS
-  -> Kernel (stock signed ARM64 Linux 4.4.22+ from boot_b)
+  -> Kernel (stock ARM64 Linux 4.4.22+ code from boot_b; appended DTBs patched to disable the vbusdetect GPIO)
        * stock cmdline + `bootopt=64S3,32N2,64N2` selects the 64-bit flag
   -> Fire OS / custom ramdisk
 ```
@@ -47,7 +47,7 @@ does not host that preloader or TEE, or any prebuilt image. See also
 | `boot0`, `boot1` | stock preloader/IDME/key area, never written |
 | `lk_a`, `boot_a`, `system_a` | stock Fire OS slot A, never written (revert path) |
 | `lk_b` | kaeru-patched stock LK plus its `kaeru` sub-partition; written with full readback verification |
-| `boot_b` | stock signed ARM64 kernel + techo5 rescue/switch_root ramdisk (<= 16 MiB) |
+| `boot_b` | stock ARM64 kernel code with patched appended DTBs + techo5 rescue/switch_root ramdisk (<= 16 MiB) |
 | `misc` | BCB slot A prio 14, slot B prio 15, active slot B (magic `0x42424100` at `0x360`) |
 | `expdb`, `swdl` | stock-empty; not used as scratch (kaeru stage2 is inside `lk_b`) |
 | `system_b`, `tee*`, `persist`, `kb`, `dkb`, `cache` | untouched |
@@ -134,8 +134,9 @@ Important details:
 ## 4. Boot image construction and ramdisk
 
 `build/build_octave_boot.py` keeps the user's own stock `boot_b.img` kernel
-and header, replaces the ramdisk, recomputes the header sizes/addresses/SHA1,
-and appends to the stock cmdline:
+code and header, replaces the ramdisk, patches the appended Octave DTBs'
+`vbusdetect_gpio` property name to disable the stock VBUS-detect IRQ race,
+recomputes the header sizes/addresses/SHA1, and appends to the stock cmdline:
 
 ```text
 initrd=0x50000000,<ramdisk_gz_size>
@@ -144,6 +145,10 @@ initrd=0x50000000,<ramdisk_gz_size>
 * The stock header/DTB initrd hint is stale; the kernel needs the explicit
   `initrd=<addr>,<size>` cmdline because LK does not supply usable
   `linux,initrd-start/end` properties for this kernel.
+* LK skips kernel verification because kaeru forces `unlock_status: true`
+  (`androidboot.unlocked_kernel=true`). The compressed kernel Image stays
+  byte-for-byte stock; only the appended Octave DTBs are patched at build
+  time.
 * `0x44000000` only has 4 MiB before `ram_console@0x44400000`; the techo5
   initramfs is ~6.5 MiB, so the builder uses proven-safe free RAM at
   `0x50000000` and checks the final image stays <= 16 MiB (boot_b partition).
@@ -158,8 +163,10 @@ initrd=0x50000000,<ramdisk_gz_size>
      `/lib/firmware/*` (MT7668 modules/firmware + `i2s_to_spi_v209.bin`) into
      the store;
   4. with no store, a `rescue` marker, `tries >= 5`, or cmdline
-     `techo5.rescue=1`, stays in the rescue ramdisk (USB ACM root shell,
-     Wi-Fi from the stock saved network, `/sbin/techo5-retry`);
+     `techo5.rescue=1`, applies the inbound firewall and stays in the rescue
+     ramdisk (USB ACM root shell, Wi-Fi from the stock saved network,
+     `/sbin/techo5-retry`, and keys-only dropbear on port 22 when an
+     authorized key exists on userdata);
   5. otherwise increments `tries`, runs `slotctl next` to pick the active
      rootfs slot (validating `sbin/init`, `bin/busybox.static`,
      `etc/techo5/boot.sh`, `usr/local/bin/echod`), bind-mounts it, moves
@@ -168,22 +175,38 @@ initrd=0x50000000,<ramdisk_gz_size>
   mounts userdata/store, sets up the USB ACM console (`Echo Studio Linux`),
   starts Wi-Fi association in the background, writes `/run/techo5/ready`,
   touches persistent state directories, and lets busybox init supervise
-  `techo5-run` (echod), `techo5-console`, `techo5-logs`. After echod stays up
-  it commits the slot (`slotctl commit`) and resets `tries` to `0 healthy`.
+  `techo5-run` (echod), `techo5-console`, `techo5-logs`. It also chmods `/` to
+  0755 for non-root services, applies the firewall and the hardening sysctls,
+  and links `/root/.ssh` and `/etc/dropbear` to private userdata directories.
+  After echod stays up it commits the slot (`slotctl commit`) and resets
+  `tries` to `0 healthy`.
 
-## 5. Watchdog and early-boot flakiness
+## 5. Watchdog and early-boot reset
 
 * The MTK watchdog resets after ~5 s if not fed. The initramfs feeder must
   start before slow mounts and must keep feeding across `switch_root` (it
   chroots into `/newroot` and keeps the open fd). The rootfs boot script must
   not open `/dev/watchdog` a second time.
-* On the stock kernel an intermittent reset occurs ~8–9 s after
-  `fastboot continue`, before the techo5 USB console enumerates. It reproduces
-  with minimal initramfs and with/without the watchdog feeder, and does not
-  corrupt the store; it is treated as stock kernel/boot-chain flakiness.
-  `--boot-techo5` absorbs it with full power-cycle retries; logs showed
-  10/10 successful cold starts with at most 2 attempts (14 attempts total,
-  4 early resets absorbed). The final boot left `tries = 0 healthy`.
+* The former intermittent reset at ~8-9 s after `fastboot continue` was a
+  race in the stock USB driver at ~0.99 s. `mt_usb_ext_vbus_detect_init()`
+  requested the VBUS-detect IRQ before `INIT_DELAYED_WORK()` initialized
+  `vd_pin_work`. With USB attached, the level IRQ fired as soon as it was
+  enabled; `mt_usb_vbus_detect_int()` called `schedule_delayed_work()` on the
+  zeroed work/timer, and `mod_timer()` hit `BUG_ON(!timer->function)` in an
+  interrupt. `CONFIG_PANIC_ON_OOPS=y` turned that into a panic, and the 5 s
+  panic timeout rebooted the SoC, matching the observed ~8-9 s reset.
+* The builder avoids the race by renaming `vbusdetect_gpio` to
+  `vbusdetect_gpix` in the appended Octave DTBs. `of_get_named_gpio()` then
+  fails, `vbus_detect_supported` stays false, and `mt_usb_init()` skips the
+  VBUS IRQ registration (`mt_usb: cannot find vbusdetect_gpio, vbus detection
+  not supported`). With `CONFIG_MTK_SMART_BATTERY` off, the driver still
+  reports VBUS present and the USB ACM gadget connects. Verified with 24
+  consecutive smart-plug cold boots (pstore empty after every boot) and a
+  fastboot reboot after flashing the patched boot image.
+* `--boot-techo5` still retries on timeout/reset and the initramfs still feeds
+  the watchdog across `switch_root`; keep the 5-try rescue guard. Disabling
+  VBUS detection means USB unplug/replug detection and OTG host switching are
+  not used; the Echo is a self-powered USB peripheral.
 * Because each boot takes one try, avoid rapid stress boots; after 5 unhealthy
   boots the ramdisk stays in rescue until `/sbin/techo5-retry` clears tries
   (or you redeploy/mark the slot good).

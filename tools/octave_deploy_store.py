@@ -46,7 +46,7 @@ def upload(acm: Acm, local: pathlib.Path, remote: str, host: str, port: int) -> 
     want = data_sha.hexdigest()
     size = local.stat().st_size
     acm.run(f"rm -f /tmp/up.rc /tmp/up.err; "
-            f"(/bin/busybox.static nc -l -p {port} < /dev/null | "
+            f"(/bin/busybox.static nc -l -s 0.0.0.0 -p {port} < /dev/null | "
             f"/bin/busybox.static dd of={remote} bs=1M 2>/tmp/up.err; "
             f"sync; echo $? >/tmp/up.rc) >/dev/null 2>&1 & echo UP_STARTED", timeout=15)
     deadline = time.monotonic() + 10
@@ -103,7 +103,10 @@ def main() -> int:
     ap.add_argument("--host", default=os.environ.get("OCTAVE_DEVICE_HOST"),
                     help="device Wi-Fi IPv4 address in rescue (or OCTAVE_DEVICE_HOST)")
     ap.add_argument("--acm", default="/dev/ttyACM0")
-    ap.add_argument("--port", type=int, default=9116)
+    ap.add_argument("--port", type=int, default=8181,
+                    help="TCP port for the rootfs upload (firewall allows 8181)")
+    ap.add_argument("--port2", type=int, default=8928,
+                    help="TCP port for the checksum upload (firewall allows 8928)")
     ap.add_argument("--slot", default="a", choices=["a", "b"])
     args = ap.parse_args()
     if not args.host:
@@ -123,7 +126,7 @@ def main() -> int:
                       "echo ---; /bin/busybox.static ls /lib/modules/techo5 /lib/firmware",
                       timeout=15).strip(), flush=True)
         upload(acm, rootfs_tar, "/data/techo5-rootfs.tar.gz", args.host, args.port)
-        upload(acm, checksums, "/data/rootfs-sha256sum.txt", args.host, args.port + 1)
+        upload(acm, checksums, "/data/rootfs-sha256sum.txt", args.host, args.port2)
         slot = args.slot
         S = "/data/techo5-store/techo5"
         out = acm.run(
@@ -133,8 +136,8 @@ def main() -> int:
             f"$BB rm -rf {S}/slots/{slot}; $BB mkdir -p {S}/slots/{slot}; "
             f"$BB tar -xzf /data/techo5-rootfs.tar.gz -C {S}/slots/{slot}; "
             "echo TAR_RC=$?; "
-            f"cd {S}/slots/{slot} && $BB sha256sum -c /data/rootfs-sha256sum.txt "
-            ">/tmp/verify.log 2>&1; echo HASH_RC=$?; "
+            f"(cd {S}/slots/{slot} && $BB sha256sum -c /data/rootfs-sha256sum.txt "
+            ">/tmp/verify.log 2>&1); echo HASH_RC=$?; "
             "echo OK=$($BB grep -c ': OK$' /tmp/verify.log) "
             "BAD=$($BB grep -vc ': OK$' /tmp/verify.log); "
             "$BB rm -f /data/techo5-rootfs.tar.gz /data/rootfs-sha256sum.txt; "

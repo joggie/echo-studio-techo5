@@ -298,7 +298,8 @@ Patch a clean techo5 checkout and cross-build `echod` for armv7:
 git -C "$TECHO5" apply "$REPO/build/echod-octave.patch"
 (cd "$TECHO5/echod" && \
     GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 \
-    go build -tags "dot octave" -ldflags='-s -w' \
+    go build -tags "dot octave" \
+      -ldflags='-s -w -X github.com/HuskerMinion/techo5/echod/internal/layout.Version=v0.1.0-octave' \
     -o "$BUILD/echod-octave" ./cmd/echod)
 ls -l "$BUILD/echod-octave"   # 32-bit ARM ELF
 ```
@@ -324,7 +325,7 @@ python3 "$REPO/build/build_octave_boot.py" \
 
 Expected outputs in `$BUILD`:
 
-* `boot-octave-techo5.img` (stock signed ARM64 kernel + techo5 ramdisk, <= 16 MiB)
+* `boot-octave-techo5.img` (stock ARM64 kernel code with patched appended DTBs + techo5 ramdisk, <= 16 MiB)
 * `techo5-octave-rootfs.tar.gz`
 * `rootfs-sha256sum.txt` and `rootfs-manifest.tsv`
 * `rescue-initramfs.cpio.gz`
@@ -389,8 +390,10 @@ uv run python "$REPO/tools/octave_tethered_boot.py" \
 
 Each attempt: power-cycle with Action held -> BootROM `0e8d:0003` -> stage1 ->
 stage3 preloader request/upload -> marker `0x7ead0002` -> fastboot `continue`
--> USB console `0e8d:2000` product `Echo Studio Linux rescue`. Early-boot
-resets trigger automatic full retries; up to 8 attempts.
+-> USB console `0e8d:2000` product `Echo Studio Linux rescue`. The current
+builder disables the stock VBUS IRQ race in the appended Octave DTBs
+(`docs/boot-chain.md` section 5), so early-boot resets are now a fallback that
+still triggers automatic full retries; up to 8 attempts.
 
 ### 10.1 Get the rescue device address
 
@@ -449,9 +452,10 @@ uv run python "$REPO/tools/octave_tethered_boot.py" \
 If using the smart plug, omit `--manual-power-cycle` and set
 `ECHO_PLUG_HOST`. Each attempt powers on with Action held/taped, runs the
 tethered chain, verifies preloader upload + `0x7ead0002`, runs `fastboot
-continue`, and waits for USB product exactly `Echo Studio Linux`. Known
-early-boot resets are absorbed by retries; 10/10 cold starts succeeded in
-validation with at most 2 attempts.
+continue`, and waits for USB product exactly `Echo Studio Linux`. The
+builder disables the stock VBUS IRQ race that caused the old early-boot
+resets, and the retry loop remains as a fallback; 24/24 cold starts succeeded
+in validation after the fix.
 
 ### 11.1 Verify the running system
 
@@ -472,12 +476,20 @@ ip -4 addr show wlan0
   show `board=octave`, `privacy: mute backend backend=gpio-privacy`, wake-word
   models loaded, and the ESPHome API on TCP 6053. After echod stays up, the
   boot script runs `slotctl commit` and writes `tries = 0 healthy`.
+* Optional remote access: send your public key with the Home Assistant
+  `ssh_keys` action and turn on the **SSH** switch; echod starts dropbear on
+  TCP 22 with password logins disabled. The setup page at
+  `http://<device>:8181/setup` is off until opened with the Home Assistant
+  switch or an Action hold of 0.7 s, and a waiting browser is let in by an
+  Action press. The boot script applies the firewall and hardening sysctls,
+  and rescue uses the same userdata key on port 22 when one is present.
 * Check the LED ring from the console (optional, safe):
   `echod tools led seg 0 ff0000`, `seg 11 0000ff`, `all 00ff00`, `off`.
-* Check the mixer safe defaults: CS42526 AOUT volumes at 200 (-27.5 dB),
+* Check the mixer safe defaults: CS42526 AOUT volumes at 240 (-7.5 dB),
   external amp muted/off when idle; do not raise to stock maximum levels.
   `echod tools mic -t 2` should show 9-channel capture with active mics
-  (channels 0–6) and zero reference channels when quiet.
+  (channels 0 to 6) and zero reference channels when quiet. echod should log
+  `octave driver tuning loaded` and playback should show six channels.
 * The physical mute latch can only be released by the physical mute button;
   see `docs/troubleshooting.md` section 8.
 

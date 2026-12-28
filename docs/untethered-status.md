@@ -61,7 +61,7 @@ BootROM 0e8d:0003 (unserved, times out) -> boot0 donor pre-2023 preloader
   -> payload loads kaeru LK from expdb to 0x41e00000, returns -1
   -> stock tee2 fallback verifies; AR gate sees PL=TEE=LK=1 (no RPMB write)
   -> jumps to kaeru; kaeru ignores the stock GPIO42 Action-key fastboot check
-  -> boot_b (stock signed ARM64 kernel + techo5 ramdisk) -> techo5
+  -> boot_b (stock ARM64 kernel code with patched appended DTBs + techo5 ramdisk) -> techo5
 ```
 
 Once this is installed, normal power-on does **not** need Action. The preloader
@@ -124,24 +124,29 @@ GET_TARGET_CONFIG  = 0x000000e5   (low 3 bits = 0b101)
    would need, including preloader upload, marker checks and retry after an
    early reset.
 4. **A custom signed bootloader or kernel** is not possible without Amazon's
-   signing keys. The port keeps the stock signed ARM64 kernel and boots a
-   custom ramdisk under it.
+   signing keys. The port keeps the stock ARM64 kernel code and boots a custom
+   ramdisk under it; the boot image also disables `vbusdetect_gpio` in the
+   appended Octave DTBs. LK skips kernel verification because kaeru forces
+   `unlock_status: true` (`androidboot.unlocked_kernel=true`).
 
 ## What is already solved
 
 * A persistent techo5 rootfs store on userdata with slot selection, health
   commit, retry guard and rescue mode (`slotctl`, initramfs `/init`).
-* A stable stock signed kernel with a custom initramfs/rootfs, booting under
-  both the tethered patched preloader and, on the tested unit with a donor
-  pre-2023 preloader, the untethered kaeru `expdb` chain.
+* A stable stock ARM64 kernel with a custom initramfs/rootfs and patched
+  appended DTBs, booting under both the tethered patched preloader and, on the
+  tested unit with a donor pre-2023 preloader, the untethered kaeru `expdb`
+  chain.
 * USB ACM console, Wi-Fi, echod/Home Assistant, LED ring, microphone array and
-  safe speaker playback.
+  the five-driver octave playback chain (stock audio tuning adopted from the
+  unit's own `system_a`, safe CS42526 level, full-band limiters).
 * A slot-B/scratch layout that leaves slot A stock Fire OS alone and has a
   verified revert path (`docs/revert.md` for stock, §7 of
   `docs/untethered.md` for the four untethered areas).
-* A host retry loop that absorbs the stock kernel's intermittent early-boot
-  reset on the tethered path (10/10 cold starts validated, at most 2 attempts,
-  4 early resets absorbed). An untethered cold boot can hit the same reset and
+* The stock VBUS-detect IRQ race that caused the intermittent early-boot
+  reset is fixed in the boot image (see `docs/boot-chain.md` section 5;
+  24/24 clean cold boots after the fix). The tethered `--boot-techo5` retry
+  loop remains as a fallback, and an untethered cold boot that does reset
   re-enters the BootROM/preloader chain on its own.
 
 ## Do not

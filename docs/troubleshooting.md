@@ -90,12 +90,24 @@ uploaded and `0x7ead0002` was seen.
 
 ## 5. Early-boot reset / retries / rescue
 
-* Known intermittent reset: stock kernel resets ~8–9 s after `fastboot
-  continue`, before the console enumerates; USB drops back to `0e8d:0003`.
-  `--boot-techo5` retries the full power-cycle/tether chain (default 8
-  attempts, 15 s console timeout). Logs show `TECHO5_BOOT_RETRY
-  reason=reset|timeout|rescue|...` and `TECHO5_BOOT_OK`/`TECHO5_BOOT_FAILED`.
-  This is not store/rootfs corruption; retry.
+* The old intermittent reset ~8-9 s after `fastboot continue` was a race in
+  the stock USB driver: `mt_usb_ext_vbus_detect_init()` requested the
+  VBUS-detect IRQ before initializing the delayed work that its handler
+  schedules. With USB attached, the IRQ fired during probe, `mod_timer()` hit
+  `BUG_ON(!timer->function)`, and `CONFIG_PANIC_ON_OOPS=y` panicked and reset
+  the SoC. Current `boot-octave-techo5.img` builds rename `vbusdetect_gpio`
+  to `vbusdetect_gpix` in the appended Octave DTBs, so `mt_usb_init()` logs
+  `mt_usb: cannot find vbusdetect_gpio, vbus detection not supported`, skips
+  the VBUS IRQ, and the USB ACM gadget still connects. Rebuild and rewrite
+  `boot_b` if an older image still resets. pstore evidence from before the
+  fix shows `Oops#1 Part1`, `Panic#2 Part1` and `console-ramoops`.
+* `--boot-techo5` still retries the full power-cycle/tether chain on
+  timeout/reset (default 8 attempts, 15 s console timeout). Logs show
+  `TECHO5_BOOT_RETRY reason=reset|timeout|rescue|...` and
+  `TECHO5_BOOT_OK`/`TECHO5_BOOT_FAILED`. This is not store/rootfs corruption.
+* Disabling the VBUS-detect GPIO means cable unplug/replug detection and OTG
+  host switching are not active; the Echo is a self-powered USB peripheral and
+  the gadget connects at boot with VBUS assumed present.
 * **Rescue console product:** `Echo Studio Linux rescue` (vs normal `Echo
   Studio Linux`). The default `--boot-techo5` rejects rescue and retries. Use
   `--boot-techo5 --accept-rescue` only for the first no-store boot / when you
@@ -103,6 +115,11 @@ uploaded and `0x7ead0002` was seen.
 * The ramdisk stays in rescue when: no store on userdata, `rescue` marker is
   present, `tries >= 5` (five unhealthy boots in a row), or cmdline has
   `techo5.rescue=1` (debug image).
+* Rescue applies the firewall before Wi-Fi and, when
+  `/data/misc/echolocal/ssh/authorized_keys` is non-empty, starts keys-only
+  dropbear on port 22 with the same host key as slot boots. Without a key,
+  only the USB console is available. The deploy and userdata restore tools
+  use firewall-permitted ports 8181 and 8928 for their temporary transfers.
 * From the rescue USB shell:
   * `cat /data/techo5-linux/first-boot.log` and `dmesg` show boot progress;
   * `/sbin/techo5-retry` resets `tries` to `0 retry` and syncs (reboot after);
@@ -155,20 +172,49 @@ uploaded and `0x7ead0002` was seen.
 
 ## 8. Audio
 
-* Defaults are deliberately quiet: CS42526 AOUT1/2/3 = 200 (-27.5 dB),
+* Safe defaults: CS42526 AOUT1/2/3 = 240 (-7.5 dB),
   `Ext_Speaker_Amp_Switch=Off`/`Ext_Speaker_Amp_Mute=On` at idle, software
   volume 15 in validated tests. Do not replay stock `mixer_paths.xml` maximum
-  volumes or loud tones.
+  volumes or loud tones. The startup log's `octave driver tuning loaded` line
+  includes `alex_protection="[Woofer Tweeter MidRight MidTop MidLeft]"` when
+  the unit's ALEX configs loaded; missing or unsupported ALEX stages are logged
+  as `octave ALEX protection` warnings. The voltage and thermal compressors are
+  ported; the nonlinear Bl(x)/Kms(x)/Le(x) correction and disabled excursion
+  stages are not, so keep levels sensible.
 * `cd /sys/class/sound/card0` / `echod tools mixer` / `echod tools mic -t 2`
-  check capture and playback. Capture is card 0 device 1, 9 channels S24_3LE
-  with a minimum 513-frame period; echod opens it with period=513, periods=2.
+  check capture and playback. Playback should show `channels: 6` in
+  `/proc/asound/card0/pcm0p/sub0/hw_params` when the five-driver tuning loaded.
+  Capture is card 0 device 1, 9 channels S24_3LE with a minimum 513-frame
+  period; echod opens it with period=513, periods=2.
+* Tuning files live in `/store/techo5/audio-algorithms` and are adopted from
+  the unit's own `system_a` at boot. echod logs `octave driver tuning loaded`
+  with the five driver EQ file names and `channels=6`. If those files are
+  missing, echod logs `the octave driver tuning is not available, playing
+  untuned` and falls back to the old safe stereo path. Re-run the boot script
+  or copy the files from your own `system_a`; never commit them.
 * If the speaker is silent, check the external amp idle gate/mute controls and
   CS42526 init/SHUTDOWN; if the microphones are silent, check the physical
   mute latch (`/sys/devices/platform/gpio-privacy/state`). Software cannot
-  release a latched mute; press the physical mute button once.
+  release a latched mute; press the physical mute button once. While muted the
+  mute button's red LED is lit; the full ring is off by default and only turns
+  red if an effect is chosen for **Ring while muted**.
 * Wake-word models are copied to `/data/misc/echolocal/models/`; echod logs
   should show `board=octave`, `privacy: mute backend backend=gpio-privacy`, and
-  wake detection scores; no vendor DSP tuning is applied (`DriverTuning=false`).
+  wake detection scores. The HA Bass, Treble and Clearer speech controls now
+  run in the loaded octave chain. On octave, Bass and Treble are normal main
+  card controls rather than Configuration-category entities.
+* Microphone calibration is read from `/proc/idme/miccal.0..6` at startup and
+  the log shows `microphone calibration loaded source=/proc/idme/miccal mics=7`.
+  If it shows `microphone calibration unavailable; using unity trim`, check
+  that those IDME files are readable and non-zero; unity trim leaves the array
+  working without the factory per-channel trims. A healthy wake test logs
+  `wake detected ... crossing=... cutoff=0.85` and `sent audio ... clipped=0`.
+* Room placement on the Echo Studio is the **Room placement** select (Corner,
+  Wall, Freespace; default Wall) in the device's Configuration entities. Echod
+  logs `restored what=room_placement using=Wall` at startup and `octave room
+  placement room=...` when the write loop applies a change; Freespace is the
+  stock bypass and removes the room EQ. If the select is missing, the booted
+  rootfs predates this echod feature.
 * Temporary test changes (echo cancellation, mixing, ducking, volume) should
   be restored to safe defaults in `/data/misc/echolocal/state.json` and HA.
 
@@ -176,9 +222,12 @@ uploaded and `0x7ead0002` was seen.
 
 `lp5036:ledmod_0..23` are 24 modules; 12 logical segments map to adjacent
 module pairs (segment n -> modules 2n, 2n+1). `echod tools led seg 0 ff0000`
-must light modules 0/1, `seg 11 0000ff` modules 22/23, `all` all 24, `off`
-blank. If effects look mirrored or shifted, the physical module order may
-differ; document and adjust the mapping rather than guessing.
+must light modules 0/1 and `seg 11 0000ff` modules 22/23, `all` all 24, `off`
+blank. Verified on hardware: increasing module and segment order runs clockwise
+seen from above, with segment 0 spanning the bottom between the volume-up and
+volume-down buttons, and no split pairs. If a future unit's effects look
+mirrored or shifted, document the measured module order and adjust the mapping
+rather than guessing.
 
 ## 10. Home Assistant adoption / Noise errors
 
@@ -232,7 +281,11 @@ differ; document and adjust the mapping rather than guessing.
 * **echod patch or build fails:** apply `build/echod-octave.patch` to a clean
   `techo5` checkout at a compatible commit (tested `5dda64a0`). Build with
   `GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags "dot octave"
-  -ldflags='-s -w' ./cmd/echod`. The builder rejects non-32-bit-ARM ELFs.
+  -ldflags='-s -w -X github.com/HuskerMinion/techo5/echod/internal/layout.Version=v0.1.0-octave'
+  ./cmd/echod`. The builder rejects non-32-bit-ARM ELFs. The patch applies
+  to clean `5dda64a0` and passes `go test -tags "dot octave" ./...` and
+  `go vet -tags "dot octave" ./...`; the dot, dot cannoli, dot donut, spot,
+  panel and untagged builds still compile.
 * **Boot image > 16 MiB:** the builder errors rather than truncating. Check
   that you did not include debug extras or a wrong initramfs; the standard
   ramdisk is ~6.5 MiB and final image ~12.8 MiB.
@@ -290,3 +343,137 @@ host either.
 * **Never commit** a donor preloader/TEE image, donor dump, stock LK/TEE or
   crafted/built image. The repository ships none. Keep all of them in `$WORK`
   and scrub your logs.
+
+## 14. Home Assistant update card
+
+The current octave build is stamped `v0.1.0-octave` and compiles no update
+channel. Its update package returns `Published() == false`, and its rootfs
+architecture key is `arm-octave`, so it cannot pick a `techo5-dot` `arm-dot`
+asset even if releases are added later.
+
+Home Assistant should show no firmware update. If an older `v0.0.0-dev` build
+already created an update card, reload the ESPHome integration or restart
+Home Assistant to clear the cached offer. Do not install an update offered by
+that older build: it was the Echo Dot 2 rootfs and would unpack it into
+`slot b`.
+
+## 15. Spotify Connect and AirPlay streaming
+
+* Spotify Connect needs the D-Bus and Avahi packages and `/usr/local/bin/techo5-librespot`
+in the rootfs. Build librespot with `techo5/tools/linux/build-librespot.sh` and pass it to
+`build_octave_boot.py` with `--librespot` (or leave the default
+`$TECHO5/bin/techo5-librespot-arm` in place).
+* `streaming: Spotify Connect is on, but this image does not carry librespot and avahi`
+means an older rootfs without those files is still booted. Deploy a rootfs built with the
+current builder.
+* `Avahi error: Setting up dns-sd failed: I/O error: No such file or directory` usually means
+`/var/run` is a real directory instead of the Alpine `../run` symlink, because the Avahi APK
+contains `var/run/`. The builder now restores the symlink after unpacking the rootfs APKs.
+Check that `/run/dbus/system_bus_socket` and `/run/avahi-daemon/socket` exist while Spotify
+Connect is enabled.
+* The Spotify switch is off by default. Turn on **Spotify Connect** in Home Assistant; echod
+starts D-Bus, Avahi and librespot as the `streaming` user. The firewall already accepts the
+Spotify Connect port (4070/tcp).
+
+* AirPlay needs D-Bus, Avahi and either Alpine's `/usr/bin/shairport-sync` (classic) or
+the built pair `/usr/local/bin/techo5-shairport-sync` and `/usr/local/bin/techo5-nqptp`.
+The builder includes the classic package and copies the AirPlay 2 pair when built with
+`techo5/tools/linux/build-shairport-sync.sh`. AirPlay 2 also uses `/dev/shm`, which the
+boot script mounts, and the firewall's AirPlay rules.
+* If AirPlay is on but no receiver runs, check the echod log for `streaming: on` and for
+shairport-sync or nqptp errors. The metadata warning about an empty
+`metadata.cover_art_cache_directory` is harmless.
+
+* DLNA audio is built into echod: turn on the **DLNA** switch and it answers on
+port 8181 (`/dlna/device.xml`) and SSDP port 1900/udp. `dlna: renderer on` in the
+echod log confirms it is running. DLNA video needs a separate `techo5-ffmpeg`
+binary; without it the renderer offers audio only.
+
+## 16. Bluetooth
+
+* Bluetooth needs four modules: Amazon's `btmtksdio.ko` from the unit's own
+`system_a` (adopted into `/store/techo5/modules` at boot) and the built
+`cmac.ko`, `bluetooth.ko`, `hci_vhci.ko` in `/usr/lib/techo5/modules`. The built
+modules must have vermagic `4.4.22+ SMP preempt mod_unload aarch64`.
+* `techo5-dot/tools/linux/build-bt-modules.sh` builds the modules. With OpenSSL
+3.5 on the build host, `scripts/extract-cert` may fail to link because the
+ENGINE API was removed; use OpenSSL 1.1 or stub the PKCS#11 ENGINE block in
+`scripts/extract-cert.c` (the build does not use a PKCS#11 token). Pass the
+resulting module directory with `--bt-modules` and the `btbridge` binary with
+`--btbridge`.
+* At boot, `btmtksdio` creates `/dev/stpbt`; `btbridge` creates `hci0`; then
+`techo5-bt` starts `bluetoothd` and `bluealsa`. `techo5-bt` can take up to a
+minute on the first start while `btmgmt` commands time out; the echod log's
+`bluetooth up address=...` line means it is ready. Pair a phone or check the
+Home Assistant Bluetooth proxy after that.
+
+## 17. Line in
+
+* The 3.5 mm analog input needs the CS42526 capture path and echod's `linein`
+feature (built only on octave). At boot the log should show
+`service started service="line in"` and `line in: listening card=0 device=2`.
+Turn on the **Line in** switch in Home Assistant if it is off (it is on by
+default).
+* `line in: signal detected; playing` and `playing received audio from="Line In"
+rate=48000 channels=2` mean a source above about -60 dBFS RMS started playback;
+`line in: track ended why="source quiet"` follows about 2.5 s after the source
+stops. A source already live when the capture opens starts after about 64 ms.
+* `line in: capture stopped` with a mixer or ALSA error means the capture device
+(PCM device 2) is busy or a control is missing. Stop any other test that holds
+`hw:0,2` (for example a serial probe) and check `cat /proc/asound/pcm`.
+* The feature sets `CS42526 ADC Gain` to 30 (+15 dB, the maximum) and applies a
+fixed +15 dB digital boost with a per-block peak limiter. With a phone or
+portable source, music measured around -50 dBFS RMS at 0 dB ADC gain and lands
+near -20 dBFS RMS after both stages, close to streaming playback at the same
+volume step.
+* If line-in is audible only when touching the plug or only as static, check the
+speaker volume step first. The echod log prints `volume step=5 of=30` after a
+restart and state.json keeps `speaker.volume`; step 5 is -39 dB, so even normal
+music is nearly inaudible there. Steps around 15 to 20 are normal listening
+levels. Raise the speaker volume and the source's own output before changing the
+capture gain.
+* A source that is still too hot after the limiter can clip inside the CS42526
+ADC itself at +15 dB gain; lower the source's output. A quieter source cannot be
+raised further in this build without accepting more noise.
+* When another source replaces the speaker's track (Bluetooth, AirPlay, DLNA or
+pressing stop), line-in drops out and does not reclaim the speaker while the
+line source stays live. Let the line source go quiet for about 2.5 s and play
+again, or stop and resume it, to trigger a fresh start. A voice reply that holds
+the speaker pauses the line-in track and it resumes afterward.
+* The optical mini-TOSLINK path (`hw:0,10`, `ULM_Capture`, `SPDIF In En`) is
+present in the stock kernel but is not wired into echod yet. Analog 3.5 mm input
+is the supported path in this build.
+
+## 18. SSH, setup page and hardening
+
+* **SSH does not listen:** it is off by default and needs both an authorized
+  key and enabled state. In Home Assistant call the `ssh_keys` action with the
+  public key line, then turn on the **SSH** switch; echod logs
+  `ssh: authorized keys replaced` and `ssh: listening port=22`. On a bench
+  unit you can write the public key to
+  `/data/misc/echolocal/ssh/authorized_keys` (directory 700, file 600) and set
+  `"security": {"ssh": true}` in `/data/misc/echolocal/state.json` while
+  echod is stopped, then restart it. Check that `/root/.ssh` points to
+  `/data/misc/echolocal/ssh` and `/etc/dropbear` points to
+  `/data/techo5-linux/dropbear`. Password logins are intentionally disabled,
+  so `Permission denied (publickey)` without a key is expected.
+* **SSH session PATH misses tools:** the boot script links `slotctl`,
+  `wifi-set`, `to-twrp` and `techo5-net` into `/usr/sbin`; use
+  `/usr/local/sbin/<tool>` or a login shell if an older rootfs is booted.
+* **Setup page returns 404:** the page is off unless opened by holding Action
+  for 0.7 s or by the Home Assistant **Setup page** switch. Open
+  `http://<device>:8181/setup`, then press Action once to let the waiting
+  browser in. The page closes after 7 minutes idle or an hour at most; closing
+  it also ends sessions. Logs, diagnostics and the settings download require
+  that same session; requests without it are refused.
+* **Avahi or streaming receivers fail after a boot:** check `/` permissions
+  with `ls -ld /`. The slot directory must be 0755 so the `avahi` and
+  `streaming` users can traverse it; the boot script sets this, and an older
+  slot missing that line shows `streaming: avahi stopped err="exit status
+  255"`. Redeploy a current rootfs or `chmod 755 /`.
+* **Hardening self-check:** `echod tools security-check` should pass
+  `sysctl_kernel`, `open_ports` and the mount-permission checks. The
+  `mounts_root_and_tmpfs` failure for a writable `/` and `/store` is expected
+  on octave because rootfs slots and the store live on userdata; do not try to
+  remount them read-only while the system is running. `22/tcp` is allowed only
+  while the SSH switch is on.

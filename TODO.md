@@ -1,0 +1,7 @@
+# TODO
+
+- Step 13 early-boot reset root cause fixed in the boot image by disabling the `vbusdetect_gpio` property in the appended Octave DTBs. The tradeoff is no USB VBUS unplug/replug detection or OTG host switching; if that is ever needed, fix the `mt_usb_ext_vbus_detect_init()` ordering in a custom kernel.
+- Step 14 hardening: the setup page is press-gated and SSH is keys-only and off until enabled. `echod tools security-check` still reports `mounts_root_and_tmpfs` because rootfs slots and `/store` live on userdata and stay writable; do not remount them read-only while running.
+- Step 15 echod patch refreshed: applies cleanly to `5dda64a0`, builds with `-tags "dot octave"`, full tests and vet pass, and the other board build tags still compile. No functional octave code change from Step 14, so the deployed echod binary is unchanged.
+- ALEX driver protection: voltage and two-node thermal compressors are ported from the unit's own ALEX configs. The nonlinear Bl(x)/Kms(x)/Le(x) correction and the excursion/crash stages (disabled in the stock configs) are not ported; full-band limiters, throttle and -7.5 dB CS42526 output remain the backstop.
+- Investigation note from the streaming tests: one boot log showed an echod `fatal error: runtime: out of memory` in sendspin re-anchoring after boot; echod restarted on its own and has been stable since. Worth revisiting under boot reliability work.

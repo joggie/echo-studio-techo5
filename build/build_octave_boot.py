@@ -2,9 +2,12 @@
 """Build the tethered Echo Studio (octave) techo5 artifacts from YOUR OWN
 inputs and backups. This script ships no Amazon or third-party binaries:
 
-  * boot-octave-techo5.img      stock signed ARM64 kernel from your own
-                                boot_b.img + techo5 rescue/switch_root ramdisk
-                                (<= 16 MiB; stock kernel is never modified)
+  * boot-octave-techo5.img      stock ARM64 kernel code and Android boot
+                                header from your own boot_b.img, appended
+                                Octave DTBs with the vbusdetect_gpio property
+                                disabled, and techo5 rescue/switch_root ramdisk
+                                (<= 16 MiB; the compressed kernel Image is
+                                never modified)
   * techo5-octave-rootfs.tar.gz persistent rootfs slot (Alpine armv7/musl +
                                 techo5-dot base + octave overlay + your echod)
   * rootfs-manifest.tsv         path/size/sha256 of every rootfs file
@@ -39,6 +42,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
 WIFI_MODULES = ["wlan_mt76x8_sdio_prealloc.ko", "wlan_mt76x8_sdio.ko"]
@@ -50,8 +54,41 @@ WIFI_FIRMWARE = [
     "TxPwrLimit_MT76x8.dat",
     "wifi.cfg",
 ]
+# D-Bus, Avahi and their small dependencies, for Spotify Connect and later AirPlay. These are
+# unpacked into the rootfs slot only; the rescue initramfs does not need them.
+ROOTFS_APKS = [
+    "avahi-0.9_rc4-r0.apk",
+    "avahi-libs-0.9_rc4-r0.apk",
+    "dbus-1.16.6-r0.apk",
+    "libdaemon-0.14-r6.apk",
+    "libevent-2.1.13-r0.apk",
+    "libcap2-2.78-r0.apk",
+    "libexpat-2.11.0-r0.apk",
+    "libintl-1.0-r0.apk",
+    "libgcc-15.2.0-r5.apk",
+    # AirPlay (classic) and the libraries the AirPlay 2 build links against.
+    "shairport-sync-5.5.1-r0.apk",
+    "libconfig-1.8.2-r0.apk",
+    "popt-1.19-r4.apk",
+    "soxr-0.1.3-r7.apk",
+    "libgomp-15.2.0-r5.apk",
+    "libplist-2.7.0-r1.apk",
+    "libsodium-1.0.22-r0.apk",
+    "libgcrypt-1.12.2-r0.apk",
+    "libgpg-error-1.61-r0.apk",
+    "libuuid-2.42.3-r1.apk",
+    "alsa-lib-1.2.15.3-r0.apk",
+    "glib-2.88.4-r0.apk",
+    "libffi-3.8.3-r0.apk",
+    "libmount-2.42.3-r1.apk",
+    "libblkid-2.42.3-r1.apk",
+    "libeconf-0.8.3-r0.apk",
+    "pcre2-10.49-r0.apk",
+]
 BOOT_IMAGE_NAME = "boot-octave-techo5.img"
 ROOTFS_TAR_NAME = "techo5-octave-rootfs.tar.gz"
+VBUS_DETECT_PROP = b"vbusdetect_gpio\0"
+VBUS_DETECT_OFF = b"vbusdetect_gpix\0"
 
 
 def align4(n: int) -> int:
@@ -183,6 +220,15 @@ class Build:
         self.alpine = self._find_alpine()
         self.base_overlay = self.dot / "tools/linux/rootfs"
         self.notice = self.techo5 / "NOTICE"
+        self.librespot = (args.librespot.resolve() if args.librespot
+                          else self.techo5 / "bin/techo5-librespot-arm")
+        self.shairport = (args.shairport.resolve() if args.shairport
+                          else self.techo5 / "bin/techo5-shairport-sync-arm")
+        self.nqptp = (args.nqptp.resolve() if args.nqptp
+                      else self.techo5 / "bin/techo5-nqptp-arm")
+        self.btbridge = (args.btbridge.resolve() if args.btbridge
+                         else self.dot / "bin/btbridge")
+        self.bt_modules = args.bt_modules.resolve() if args.bt_modules else None
 
     def _find_alpine(self) -> pathlib.Path:
         found = sorted(glob.glob(str(self.inputs / "alpine-minirootfs-*-armv7.tar.gz")))
@@ -265,6 +311,39 @@ class Build:
             out.append(p)
         return out
 
+    def rootfs_apk_names(self) -> list[str]:
+        names = list(ROOTFS_APKS)
+        bt_list = self.dot / "tools/linux/packages-bt.txt"
+        if bt_list.is_file():
+            for line in bt_list.read_text().splitlines():
+                line = line.strip()
+                if line.endswith(".apk") and not line.startswith("#") and line not in names:
+                    names.append(line)
+        return names
+
+    def rootfs_apks(self) -> list[pathlib.Path]:
+        out = []
+        for name in self.rootfs_apk_names():
+            found = None
+            for d in ("apks-rootfs-dot", "apks-bt-dot", "apks-dot"):
+                p = self.inputs / d / name
+                if p.exists():
+                    found = p
+                    break
+            if found is None:
+                base = re.sub(r"-[^-]+-r\d+$", "", name[:-4])
+                cands = []
+                for d in ("apks-rootfs-dot", "apks-bt-dot", "apks-dot"):
+                    cands += sorted(glob.glob(str(self.inputs / d / f"{base}-*.apk")))
+                if len(cands) == 1:
+                    found = pathlib.Path(cands[0])
+                    print(f"note: {name} not fetched; using {found.name} for the same package")
+                else:
+                    sys.exit(f"missing APK {name} in techo5-dot inputs "
+                             f"(fetched candidates: {[pathlib.Path(c).name for c in cands]})")
+            out.append(found)
+        return out
+
     def build_common(self) -> None:
         if self.common.exists():
             shutil.rmtree(self.common)
@@ -310,12 +389,76 @@ class Build:
         if self.rootfs.exists():
             shutil.rmtree(self.rootfs)
         shutil.copytree(self.common, self.rootfs, symlinks=True)
+        for apk in self.rootfs_apks():
+            extract_tar(apk, self.rootfs, ("--no-same-owner", "--exclude=.PKGINFO",
+                                           "--exclude=.SIGN.*", "--exclude=.post-install",
+                                           "--exclude=.pre-install"))
+        for rel in ("etc/avahi/services/ssh.service", "etc/avahi/services/sftp-ssh.service"):
+            p = self.rootfs / rel
+            if p.exists() or p.is_symlink():
+                p.unlink()
+        # The Avahi APK carries var/run/ as a directory and overwrites Alpine's var/run -> ../run
+        # symlink. librespot and libdbus look for sockets under /run (the daemon's paths), so restore
+        # the symlink; otherwise they fail with "No such file or directory".
+        vr = self.rootfs / "var/run"
+        if vr.is_symlink() or vr.is_file():
+            vr.unlink()
+        elif vr.is_dir():
+            shutil.rmtree(vr)
+        os.symlink("../run", vr)
         copy_tree(self.overlay, self.rootfs)
         eb = self.rootfs / "usr/local/bin/echod"
         if eb.exists() or eb.is_symlink():
             eb.unlink()
         shutil.copy2(self.a.echod, eb)
         eb.chmod(0o755)
+        librespot = self.rootfs / "usr/local/bin/techo5-librespot"
+        if librespot.exists() or librespot.is_symlink():
+            librespot.unlink()
+        if self.librespot.is_file():
+            shutil.copy2(self.librespot, librespot)
+            librespot.chmod(0o755)
+            print(f"librespot: {self.librespot} -> /usr/local/bin/techo5-librespot")
+        else:
+            print(f"no librespot at {self.librespot}: the image will not offer Spotify Connect "
+                  "(build techo5/tools/linux/build-librespot.sh or pass --librespot)")
+        if self.shairport.is_file() and self.nqptp.is_file():
+            for src, name in ((self.shairport, "techo5-shairport-sync"), (self.nqptp, "techo5-nqptp")):
+                dst = self.rootfs / "usr/local/bin" / name
+                if dst.exists() or dst.is_symlink():
+                    dst.unlink()
+                shutil.copy2(src, dst)
+                dst.chmod(0o755)
+            print(f"AirPlay 2: {self.shairport} -> /usr/local/bin/techo5-shairport-sync, "
+                  f"{self.nqptp} -> /usr/local/bin/techo5-nqptp")
+        else:
+            print(f"no AirPlay 2 binaries at {self.shairport} and {self.nqptp}: AirPlay stays classic "
+                  "(build techo5/tools/linux/build-shairport-sync.sh or pass --shairport and --nqptp)")
+        btbridge = self.rootfs / "usr/local/bin/btbridge"
+        if btbridge.exists() or btbridge.is_symlink():
+            btbridge.unlink()
+        if self.btbridge.is_file():
+            shutil.copy2(self.btbridge, btbridge)
+            btbridge.chmod(0o755)
+            print(f"btbridge: {self.btbridge} -> /usr/local/bin/btbridge")
+        else:
+            print(f"no btbridge at {self.btbridge}: Bluetooth will not start "
+                  "(build techo5/cmd/btbridge or pass --btbridge)")
+        btdir = self.rootfs / "usr/lib/techo5/modules"
+        btmods = [] if self.bt_modules is None else [self.bt_modules / (m + ".ko")
+                                                    for m in ("cmac", "bluetooth", "hci_vhci")]
+        if btmods and all(m.is_file() for m in btmods):
+            btdir.mkdir(parents=True, exist_ok=True)
+            for m in btmods:
+                dst = btdir / m.name
+                if dst.exists() or dst.is_symlink():
+                    dst.unlink()
+                shutil.copy2(m, dst)
+                dst.chmod(0o644)
+            print(f"Bluetooth modules: {self.bt_modules} -> /usr/lib/techo5/modules")
+        else:
+            print("no Bluetooth modules (--bt-modules with cmac.ko, bluetooth.ko, hci_vhci.ko): "
+                  "Bluetooth will not start")
         models = self.rootfs / "usr/share/techo5/models"
         models.mkdir(parents=True, exist_ok=True)
         for m in sorted((self.inputs / "models").glob("*")):
@@ -323,7 +466,7 @@ class Build:
                 continue
             shutil.copy2(m, models / m.name)
         (self.rootfs / "etc/techo5-release").write_text(
-            "techo5-octave (Echo Studio octave port; stock 4.4.22+ kernel, "
+            "techo5-octave v0.1.0-octave (Echo Studio octave port; stock 4.4.22+ kernel, "
             "armv7 userland, store on userdata)\n")
         ep = self.rootfs / "sbin/eapol_test"
         if ep.exists() or ep.is_symlink():
@@ -432,6 +575,40 @@ class Build:
               f"sha256={hashlib.sha256(ram).hexdigest()}")
         return ram
 
+    def patch_boot_dtbs(self, kernel: bytes, source: pathlib.Path) -> bytes:
+        """Disable the stock VBUS-detect GPIO in every appended Octave DTB.
+
+        mt_usb_ext_vbus_detect_init() requests the VBUS-detect IRQ before it
+        initializes the delayed work that the handler schedules. If the line
+        is already high when the IRQ is unmasked, the handler reaches
+        mod_timer() with a zeroed timer function and the kernel panics. The
+        property rename makes of_get_named_gpio("vbusdetect_gpio") fail and
+        sets vbus_detect_supported = false, so the broken IRQ path is not
+        registered. The compressed kernel Image is not touched.
+        """
+        if kernel[:4] != bytes.fromhex("88168858"):
+            sys.exit(f"{source}: kernel payload does not start with the MediaTek GFH magic")
+        if len(kernel) < 0x200 or \
+                struct.unpack_from("<I", kernel, 4)[0] != len(kernel) - 0x200:
+            sys.exit(f"{source}: unexpected MediaTek GFH size field")
+        count = kernel.count(VBUS_DETECT_PROP)
+        if count != 5:
+            sys.exit(f"{source}: expected 5 Octave DTB vbusdetect_gpio properties, found {count}")
+        z = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        z.decompress(kernel[0x200:])
+        if not z.eof:
+            sys.exit(f"{source}: kernel gzip stream is incomplete")
+        dtb_start = len(kernel) - len(z.unused_data)
+        start = 0
+        while True:
+            pos = kernel.find(VBUS_DETECT_PROP, start)
+            if pos < 0:
+                break
+            if pos < dtb_start:
+                sys.exit(f"{source}: vbusdetect_gpio appears before the appended DTBs")
+            start = pos + 1
+        return kernel.replace(VBUS_DETECT_PROP, VBUS_DETECT_OFF)
+
     def build_boot(self, ram: bytes, debug_rescue: bool) -> None:
         stock_boot = self.stock_boot()
         bootimg = stock_boot.read_bytes()
@@ -443,6 +620,7 @@ class Build:
         kernel = bootimg[page:page + ks]
         if len(kernel) != ks:
             sys.exit(f"{stock_boot}: truncated kernel")
+        kernel = self.patch_boot_dtbs(kernel, stock_boot)
         if len(ram) <= 4 * 1024 * 1024:
             addr = 0x44000000
         else:
@@ -492,6 +670,21 @@ def main() -> int:
     ap.add_argument("--wpa-supplicant", type=pathlib.Path, default=None,
                     help="armv7 wpa_supplicant built by techo5-dot "
                          "(default: <techo5-dot>/build/wpa_supplicant/wpa_supplicant)")
+    ap.add_argument("--librespot", type=pathlib.Path, default=None,
+                    help="armv7 librespot built by techo5/tools/linux/build-librespot.sh "
+                         "(default: <techo5>/bin/techo5-librespot-arm)")
+    ap.add_argument("--shairport", type=pathlib.Path, default=None,
+                    help="armv7 AirPlay 2 shairport-sync built by techo5/tools/linux/build-shairport-sync.sh "
+                         "(default: <techo5>/bin/techo5-shairport-sync-arm)")
+    ap.add_argument("--nqptp", type=pathlib.Path, default=None,
+                    help="armv7 nqptp from the same build "
+                         "(default: <techo5>/bin/techo5-nqptp-arm)")
+    ap.add_argument("--btbridge", type=pathlib.Path, default=None,
+                    help="armv7 btbridge built from techo5/cmd/btbridge "
+                         "(default: <techo5-dot>/bin/btbridge)")
+    ap.add_argument("--bt-modules", type=pathlib.Path, default=None,
+                    help="directory with cmac.ko, bluetooth.ko and hci_vhci.ko built by "
+                         "techo5-dot/tools/linux/build-bt-modules.sh")
     ap.add_argument("--stock-boot", type=pathlib.Path, default=None,
                     help="stock boot image from your backup (default: <backup>/boot_b.img)")
     ap.add_argument("--overlay", type=pathlib.Path, default=None,
