@@ -3,8 +3,11 @@
 Echo Studio (octave) rescue environment, then verify every file on device.
 
 The device must be sitting in the rescue ramdisk (no store yet, or rescue
-marker set) with its USB ACM console at /dev/ttyACM0 and Wi-Fi associated so
-the host can reach it at --host (or OCTAVE_DEVICE_HOST). It uploads:
+marker set) with either its USB ACM console at /dev/ttyACM0 or keys-only SSH
+on port 22, and Wi-Fi associated so the host can reach it at --host (or
+OCTAVE_DEVICE_HOST). With --transport ssh, --enter-rescue first runs
+``slotctl rescue`` over SSH and cycles the smart plug (ECHO_PLUG_HOST), so the
+USB console is not needed. It uploads:
 
   * techo5-octave-rootfs.tar.gz   -> /data/techo5-rootfs.tar.gz
   * rootfs-sha256sum.txt          -> /data/rootfs-sha256sum.txt
@@ -27,12 +30,14 @@ import hashlib
 import os
 import pathlib
 import socket
+import subprocess
 import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from octave_restore_userdata import Acm  # noqa: E402  (same directory)
+from octave_ssh import Ssh  # noqa: E402  (same directory)
 
 
 def upload(acm: Acm, local: pathlib.Path, remote: str, host: str, port: int) -> str:
@@ -94,6 +99,28 @@ def upload(acm: Acm, local: pathlib.Path, remote: str, host: str, port: int) -> 
     return want
 
 
+def enter_rescue(args) -> None:
+    ssh = Ssh(args.host, user=args.ssh_user, port=args.ssh_port,
+              key=args.ssh_key, known_hosts=args.ssh_known_hosts)
+    print(ssh.run("slotctl rescue; sync; echo RESCUE_MARKED", timeout=20).strip(), flush=True)
+    env = os.environ.copy()
+    if not env.get("ECHO_PLUG_HOST"):
+        raise SystemExit("--enter-rescue needs ECHO_PLUG_HOST for tools/plug.py")
+    subprocess.run([sys.executable, str(HERE / "plug.py"), "cycle", "--seconds", "10"],
+                   check=True, env=env)
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        try:
+            out = ssh.run("test -f /etc/techo5-release && echo NORMAL || echo RESCUE", timeout=8)
+        except TimeoutError:
+            out = ""
+        if out.strip().splitlines()[-1:] == ["RESCUE"]:
+            print("rescue SSH up", flush=True)
+            return
+        time.sleep(2)
+    raise SystemExit("timed out waiting for rescue SSH after power cycle")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -102,7 +129,18 @@ def main() -> int:
                     help="rootfs-sha256sum.txt (default: next to --rootfs-tar)")
     ap.add_argument("--host", default=os.environ.get("OCTAVE_DEVICE_HOST"),
                     help="device Wi-Fi IPv4 address in rescue (or OCTAVE_DEVICE_HOST)")
+    ap.add_argument("--transport", choices=("acm", "ssh"), default="acm",
+                    help="command channel to the rescue shell (default: acm)")
     ap.add_argument("--acm", default="/dev/ttyACM0")
+    ap.add_argument("--ssh-key", type=pathlib.Path, default=None,
+                    help="private key for --transport ssh (default: ssh client default)")
+    ap.add_argument("--ssh-known-hosts", type=pathlib.Path, default=None,
+                    help="known_hosts file for --transport ssh")
+    ap.add_argument("--ssh-user", default="root")
+    ap.add_argument("--ssh-port", type=int, default=22)
+    ap.add_argument("--enter-rescue", action="store_true",
+                    help="with --transport ssh, run slotctl rescue and power-cycle the Echo "
+                         "through the smart plug before deploying")
     ap.add_argument("--port", type=int, default=8181,
                     help="TCP port for the rootfs upload (firewall allows 8181)")
     ap.add_argument("--port2", type=int, default=8928,
@@ -119,7 +157,17 @@ def main() -> int:
     if not checksums.is_file():
         raise SystemExit(f"missing {checksums}")
 
-    acm = Acm(args.acm)
+    if args.enter_rescue:
+        if args.transport != "ssh":
+            raise SystemExit("--enter-rescue requires --transport ssh")
+        if not args.ssh_key:
+            print("note: using the default ssh key for --transport ssh", file=sys.stderr)
+        enter_rescue(args)
+    if args.transport == "ssh":
+        acm = Ssh(args.host, user=args.ssh_user, port=args.ssh_port,
+                  key=args.ssh_key, known_hosts=args.ssh_known_hosts)
+    else:
+        acm = Acm(args.acm)
     try:
         print(acm.run("grep ' /data ' /proc/mounts; echo ---; "
                       "cat /proc/cmdline | tr ' ' '\\n' | grep -E 'techo5|initrd' || true; "
@@ -175,8 +223,7 @@ def main() -> int:
         if "UNMOUNTED" not in out:
             raise SystemExit("userdata (/data) did not unmount cleanly")
         print("STORE_DEPLOY_OK", flush=True)
-        print("Now power-cycle the Echo through the tethered chain "
-              "(tools/octave_tethered_boot.py --boot-techo5) to boot slot "
+        print("Now power-cycle the Echo (smart plug or power button) to boot slot "
               f"{slot}.", flush=True)
     finally:
         acm.close()
